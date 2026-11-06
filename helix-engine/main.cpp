@@ -26,8 +26,6 @@ using clock_type = std::chrono::steady_clock;
 
 int main(int argc, char **argv) {
 	
-	gfx::Shader test("Fuck", "param.slang");
-	
 #ifdef HELIX_TRY_CATCH_ON_WHOLE_APP
 	try {
 #endif
@@ -65,7 +63,7 @@ int main(int argc, char **argv) {
 		Result is_running = true;
 		
 		ImGui::StyleColorsDark();
-		
+
 		while (result.error() == OK && is_running.has_value() && is_running.value()) {
 			Engine::get_singleton()->work_lazy_tasks();
 			clock_type::duration delta = clock_type::now() - start_time;
@@ -77,7 +75,7 @@ int main(int argc, char **argv) {
 		}
 		LightingSystem *lighting_system = LightingSystem::singleton();
 		lighting_system->dispose();
-		
+
 		result = Main::stop();
 		if (result.error() != OK) {
 			std::cerr << "Failed to stop main loop: " << result.error() << '\n';

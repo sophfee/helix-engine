@@ -406,6 +406,7 @@
     <ClCompile Include="ecs\light.cpp" />
     <ClCompile Include="ecs\static_mesh_renderer.cpp" />
     <ClCompile Include="ecs\transform.cpp" />
+    <ClCompile Include="engine\dictionary.cpp" />
     <ClCompile Include="engine\engine.cpp" />
     <ClCompile Include="engine\filesystem.cpp" />
     <ClCompile Include="engine\library.cpp" />
@@ -419,6 +420,7 @@
     <ClCompile Include="gpu\backends\detail\vulkan_enum_conversion.inl" />
     <ClCompile Include="gpu\backends\vulkan_backend.cpp" />
     <ClCompile Include="gpu\backends\dx12_backend.cpp" />
+    <ClCompile Include="gpu\buffer.cpp" />
     <ClCompile Include="gpu\contact_shadows.cpp" />
     <ClCompile Include="gpu\driver.cpp" />
     <ClCompile Include="gpu\geometry.cpp" />
@@ -534,6 +536,7 @@
     <ClInclude Include="ecs\transform.h" />
     <ClInclude Include="engine\callable.hpp" />
     <ClInclude Include="engine\debug.hpp" />
+    <ClInclude Include="engine\dictionary.hpp" />
     <ClInclude Include="engine\disposable.hpp" />
     <ClInclude Include="engine\engine.h" />
     <ClInclude Include="engine\filesystem.hpp" />
@@ -564,6 +567,7 @@
     <ClInclude Include="gpu\backends\graphics_backend_concept.hpp" />
     <ClInclude Include="gpu\backends\vulkan_backend.hpp" />
     <ClInclude Include="gpu\backends\dx12_backend.hpp" />
+    <ClInclude Include="gpu\buffer.hpp" />
     <ClInclude Include="gpu\contact_shadows.hpp" />
     <ClInclude Include="gpu\driver.hpp" />
     <ClInclude Include="gpu\geometry.hpp" />
@@ -710,6 +714,7 @@
     <Folder Include="imgui\.git\fsmonitor--daemon\cookies\" />
     <Folder Include="imgui\.git\objects\info\" />
     <Folder Include="imgui\.git\refs\tags\" />
+    <Folder Include="slang-refl\" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

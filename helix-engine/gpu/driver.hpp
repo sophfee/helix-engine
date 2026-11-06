@@ -15,6 +15,10 @@
 
 #undef CreateSemaphore
 
+namespace slang {
+	struct IModule;
+}
+
 class IWindow;
 class GLFW3Window;
 class SDL2Window;
@@ -545,7 +549,7 @@ namespace gfx {
 		eDepthAttachment,
 		eDepthStencilAttachment,
 		eDepthStencilReadOnly,
-		eShaderReadOnlyO,
+		eShaderReadOnly,
 		eTransferSrc,
 		eTransferDst,
 		ePreinitialized,
@@ -561,7 +565,7 @@ namespace gfx {
 		case ImageLayout::eColorAttachment: return "ColorAttachmentOptimal";
 		case ImageLayout::eDepthStencilAttachment: return "DepthStencilAttachmentOptimal";
 		case ImageLayout::eDepthStencilReadOnly: return "DepthStencilReadOnlyOptimal";
-		case ImageLayout::eShaderReadOnlyO: return "ShaderReadOnlyOptimal";
+		case ImageLayout::eShaderReadOnly: return "ShaderReadOnlyOptimal";
 		case ImageLayout::eTransferSrc: return "TransferSrcOptimal";
 		case ImageLayout::eTransferDst: return "TransferDstOptimal";
 		case ImageLayout::ePreinitialized: return "Preinitialized";
@@ -961,9 +965,13 @@ namespace gfx {
 		u32 binding;
 		Format format;
 		u32 offset;
+		
+		bool operator==(const VertexInputAttributeDescriptor &other) const {
+			return location == other.location && binding == other.binding && format == other.format && offset == other.offset;
+		}
 	};
 	struct InputAssemblyDescriptor {
-		PrimitiveTopology primitive_topology;
+		PrimitiveTopology primitive_topology = PrimitiveTopology::eTriangleList;
 		bool primitive_restart_enable = false;
 		
 		constexpr static InputAssemblyDescriptor topology(const PrimitiveTopology topology, const bool primitive_restart_enable = false) {
@@ -1053,15 +1061,15 @@ namespace gfx {
 	};
 
 	struct DepthStencilDescriptor {
-		bool depth_test;
-		bool depth_write;
-		bool depth_bounds_test;
-		bool stencil_test;
-		CompareOp depth_compare_op;
+		bool depth_test = true;
+		bool depth_write = true;
+		bool depth_bounds_test = true;
+		bool stencil_test = false;
+		CompareOp depth_compare_op = CompareOp::eLess;
 		StencilOpDescriptor front;
 		StencilOpDescriptor back;
-		float min_depth_bounds;
-		float max_depth_bounds;
+		float min_depth_bounds = 0.0f;
+		float max_depth_bounds = 1.0f;
 		
 		constexpr static DepthStencilDescriptor enabled() {
 			return DepthStencilDescriptor{
@@ -1302,6 +1310,16 @@ public:
 	
 	[[nodiscard]] virtual RID create_pipeline(const GraphicsPipelineDescriptor &desc) = 0;
 	[[nodiscard]] virtual RID create_pipeline(const gfx::ComputePipelineDescriptor &desc) = 0;
+	
+	// USE ME!!
+	[[nodiscard]] virtual RID create_shader_pipeline(slang::IModule *module) = 0;
+	virtual void set_shader_parameter(RID pipeline_rid, const String &parameter_name, const void *data, size_t data_size) = 0;
+	
+	template <typename T>
+	void set_shader_parameter(RID pipeline_rid, const String &parameter, T &value) {
+		set_shader_parameter(pipeline_rid, parameter, &value, sizeof(T));
+	}
+
 	virtual void destroy_pipeline(const RID pipeline_rid) = 0;
 	
 	virtual void push_constants(const RID command_rid, const RID pipeline_layout_rid, const PushConstantRangeDescriptor& descriptor, const void *data) = 0;

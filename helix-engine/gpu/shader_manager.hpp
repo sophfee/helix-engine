@@ -16,6 +16,7 @@ namespace gfx {
 		
 	private:
 		ShaderManager();
+	public:
 		Slang::ComPtr<slang::IGlobalSession> global_session_;
 		Slang::ComPtr<slang::ISession> session_;
 		

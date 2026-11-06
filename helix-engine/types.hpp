@@ -553,6 +553,7 @@ public:
 
 class NoCopy {
 public:
+	virtual ~NoCopy() = default;
 	NoCopy() = delete;
 	NoCopy(NoCopy &) = delete;
 	NoCopy &operator=(NoCopy &) = delete;

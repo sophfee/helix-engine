@@ -7,10 +7,10 @@
 class Object {
 public:
 	using SelfType = Object;
-	virtual ~Object() = 0;
-	
-	virtual StringView get_class_name() const;
+	virtual ~Object() = default;
+
+	[[nodiscard]] virtual StringView get_class_name() const;
 	
 	virtual void set(const StringView property, const Any& value);
-	virtual Any get(const StringView property) const;
+	[[nodiscard]] virtual Any get(const StringView property) const;
 };

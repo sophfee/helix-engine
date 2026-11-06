@@ -3,7 +3,6 @@
 
 class IRefCounted {
 public:
-	virtual ~IRefCounted() = 0;
 	virtual void increment_reference() = 0;
 	virtual void decrement_reference() = 0;
 	[[nodiscard]] virtual u32 get_reference_count() const = 0;
@@ -12,6 +11,7 @@ public:
 
 class RefCounted : public Object, public IRefCounted {
 public:
+	~RefCounted() override = default;
 	void increment_reference() override;
 	void decrement_reference() override;
 	[[nodiscard]] u32 get_reference_count() const override;
@@ -28,6 +28,7 @@ public:
 
 class AtomicRefCounted : public Object {
 public:
+	~AtomicRefCounted() override = default;
 	void increment_reference();
 	void decrement_reference();
 	[[nodiscard]] u32 get_reference_count() const;

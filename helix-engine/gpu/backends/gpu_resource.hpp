@@ -1,10 +1,12 @@
 ﻿#pragma once
+
 #include "types.hpp"
+#include "engine/rc.hpp"
 
 namespace gfx {
-	class IGpuResource {
+	class IGpuResource : public RefCounted {
 	public:
-		virtual ~IGpuResource() = default;
+		~IGpuResource() override = default;
 		virtual void free() = 0;
 		virtual void queue_free() = 0;
 		

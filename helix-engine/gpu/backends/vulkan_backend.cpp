@@ -144,6 +144,7 @@ VkBool32 vulkan::vkDebugMessengerCallback(
 	
 	message += pCallbackData->pMessage;
 	std::cout << message << '\n';
+	std::cerr << message << '\n';
 	
 	if (interrupt)
 		__debugbreak();
@@ -156,7 +157,6 @@ void vkResultCheckInner(VkResult result, const char *file, const int line, const
 	char message[4096] = {};
 	
 	int err = sprintf_s(message, 4096, "[%s:%d] Vulkan error: %s", file, line, msg);
-	
 	vk::detail::resultCheck(static_cast<vk::Result>(result), message);
 }
 
@@ -214,10 +214,13 @@ void VkGraphicsDriverBackend::shutdown() {
 		if (*fence.second != VK_NULL_HANDLE) {
 			VkFence fence_c = *fence.second;
 			const VkResult result = vkWaitForFences(device_, 1, &fence_c, VK_TRUE, 10000);
+#if _DEBUG
 			if (result == VK_TIMEOUT)
 				helix_print("Warning: Fence wait timed out during shutdown. This may indicate a problem with the application.\n");
-			else if (result != VK_SUCCESS)
-				vkCheck(result, "Failed to wait for fence during shutdown"); //< Send to the normal error reporting pipeline
+			else
+#endif 
+				if (result != VK_SUCCESS)
+					vkCheck(result, "Failed to wait for fence during shutdown"); //< Send to the normal error reporting pipeline
 			vkDestroyFence(device_, fence_c, nullptr);
 		}
 	}
@@ -230,13 +233,12 @@ void VkGraphicsDriverBackend::shutdown() {
 	}
 	shader_modules_.clear();
 	
-	for (const std::pair slot : descriptor_set_layouts_) {
+	for (const std::pair slot : descriptor_set_layouts_)
 		device_.destroyDescriptorSetLayout(*slot.second);
-	}
-	
-	for (const std::pair slot : pipeline_layouts_) {
+
+	for (const std::pair slot : pipeline_layouts_)
 		device_.destroyPipelineLayout(*slot.second);
-	}
+	
 	pipeline_layouts_.clear();
 	
 	for (const std::pair pipeline : pipelines_)
@@ -1908,6 +1910,14 @@ RID VkGraphicsDriverBackend::create_pipeline(const gfx::ComputePipelineDescripto
 	return pipelines_.emplace(pipeline);
 }
 
+RID VkGraphicsDriverBackend::create_shader_pipeline(slang::IModule *module) {
+	return 0;
+}
+
+void VkGraphicsDriverBackend::set_shader_parameter(RID pipeline_rid, const String &parameter_name, const void *data, size_t data_size) {
+	
+}
+
 void VkGraphicsDriverBackend::bind_pipeline(const RID pipeline, const RID cmd_rid, const PipelineBindPoint bind_point) {
 	const VkCommandBuffer command_buffer = get_command_buffer(cmd_rid);
 	const VkPipeline vk_pipeline = get_pipeline(pipeline);
@@ -2834,6 +2844,10 @@ void VkGraphicsDriverBackend::create_device_and_queues() {
 	auto device_features_12 = vk::PhysicalDeviceVulkan12Features()
 		.setPNext(&device_features_11)
 	    .setBufferDeviceAddress(true)
+	    .setDescriptorBindingUniformBufferUpdateAfterBind(true)
+	    .setDescriptorBindingUniformTexelBufferUpdateAfterBind(true)
+	    .setDescriptorBindingStorageBufferUpdateAfterBind(true)
+	    .setDescriptorBindingStorageTexelBufferUpdateAfterBind(true)
 	    .setDescriptorBindingSampledImageUpdateAfterBind(true)
 		.setDescriptorBindingStorageImageUpdateAfterBind(true)
 	    .setDescriptorBindingUpdateUnusedWhilePending(true)

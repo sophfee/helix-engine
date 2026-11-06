@@ -226,6 +226,10 @@ public:
 	
 	RID create_pipeline(const GraphicsPipelineDescriptor &desc) override;
 	RID create_pipeline(const gfx::ComputePipelineDescriptor &desc) override;
+	
+	RID create_shader_pipeline(slang::IModule *module) override;
+	void set_shader_parameter(RID pipeline_rid, const String &parameter_name, const void *data, size_t data_size) override;
+	
 	void bind_pipeline(const RID pipeline, const RID cmd_rid, gfx::PipelineBindPoint bind_point) override;
 	void destroy_pipeline(const RID pipeline_rid) override;
 	

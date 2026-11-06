@@ -122,6 +122,21 @@ constexpr bool starts_with(_STD wstring_view const a, _STD wstring_view const b)
 	return detail::starts_with<_STD wstring_view>(a, b);
 }
 
+namespace util {
+	template <typename T> requires (std::equality_comparable_with<T, T>)
+	void distinct(Vector<T> &vec) {
+		vec.erase(std::unique(vec.begin(), vec.end()), vec.end());
+	}
+	
+	template <typename T>
+	void distinct(Vector<T> &vec, auto comparator) {
+		std::sort(vec.begin(), vec.end(), comparator);
+		vec.erase(std::unique(vec.begin(), vec.end(), comparator), vec.end());
+	}
+	
+	
+}
+
 #define vec2_zero (glm::vec2(0.0f, 0.0f))
 #define vec2_one  (glm::vec2(1.0f, 0.0f))
 #define vec3_zero (glm::vec3(0.0f, 0.0f, 0.0f))

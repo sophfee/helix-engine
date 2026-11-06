@@ -9,7 +9,7 @@ void RefCounted::increment_reference() {
 void RefCounted::decrement_reference() {
 	if (ref_count_ > 0) {
 		--ref_count_;
-		if (ref_count_ == 0)
+		if (ref_count_ <= 0 && _CrtIsValidHeapPointer(this)) // 
 			delete this;
 	}
 }

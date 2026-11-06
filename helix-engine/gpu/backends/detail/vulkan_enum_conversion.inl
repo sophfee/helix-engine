@@ -538,7 +538,7 @@ namespace vk::detail {
 		case eDepthAttachment: return VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
 		case eDepthStencilAttachment: return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 		case eDepthStencilReadOnly: return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-		case eShaderReadOnlyO: return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		case eShaderReadOnly: return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 		case eTransferSrc: return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 		case eTransferDst: return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 		case ePreinitialized: return VK_IMAGE_LAYOUT_PREINITIALIZED;
@@ -1041,7 +1041,7 @@ namespace vk::detail {
 		case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL: return eColorAttachment;
 		case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL: return eDepthStencilAttachment;
 		case VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL: return eDepthStencilReadOnly;
-		case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: return eShaderReadOnlyO;
+		case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL: return eShaderReadOnly;
 		case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL: return eTransferSrc;
 		case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL: return eTransferDst;
 		case VK_IMAGE_LAYOUT_PREINITIALIZED: return ePreinitialized;

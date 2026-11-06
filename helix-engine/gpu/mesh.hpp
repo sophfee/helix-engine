@@ -12,7 +12,7 @@
 #include "gpu_types.hpp"
 #include "material.hpp"
 #include "meshoptimizer.h"
-class Material;
+//class Material;
 struct AABB;
 namespace gltf {
 	struct skin;
