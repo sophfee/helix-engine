@@ -14,7 +14,9 @@ using glm::uvec2;
 using glm::uvec3;
 using glm::uvec4;
 using glm::mat3;
+using glm::mat3x4;
 using glm::mat4;
+using glm::mat4x3;
 using glm::quat;
 
 using float2 = vec2;
@@ -27,6 +29,8 @@ using uint2 = uvec2;
 using uint3 = uvec3;
 using uint4 = uvec4;
 using float3x3 = mat3;
+using float3x4 = mat3x4;
+using float4x3 = mat4x3;
 using float4x4 = mat4;
 
 enum class BasicType {

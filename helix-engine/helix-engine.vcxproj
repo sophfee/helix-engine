@@ -422,6 +422,7 @@
     <ClCompile Include="gpu\backends\dx12_backend.cpp" />
     <ClCompile Include="gpu\buffer.cpp" />
     <ClCompile Include="gpu\contact_shadows.cpp" />
+    <ClCompile Include="gpu\draw_list.cpp" />
     <ClCompile Include="gpu\driver.cpp" />
     <ClCompile Include="gpu\geometry.cpp" />
     <ClCompile Include="gpu\geometry_buffer.cpp" />
@@ -569,6 +570,7 @@
     <ClInclude Include="gpu\backends\dx12_backend.hpp" />
     <ClInclude Include="gpu\buffer.hpp" />
     <ClInclude Include="gpu\contact_shadows.hpp" />
+    <ClInclude Include="gpu\draw_list.hpp" />
     <ClInclude Include="gpu\driver.hpp" />
     <ClInclude Include="gpu\geometry.hpp" />
     <ClInclude Include="gpu\geometry_buffer.hpp" />
@@ -589,6 +591,7 @@
     <ClInclude Include="gpu\renderers\renderer.hpp" />
     <ClInclude Include="gpu\shader.hpp" />
     <ClInclude Include="gpu\shader_manager.hpp" />
+    <ClInclude Include="gpu\sparse_buffer.hpp" />
     <ClInclude Include="gpu\spirv.hpp" />
     <ClInclude Include="gpu\window.hpp" />
     <ClInclude Include="imgui\backends\imgui_impl_glfw.h" />

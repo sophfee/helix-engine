@@ -1311,6 +1311,7 @@ public:
 	[[nodiscard]] virtual RID create_pipeline(const GraphicsPipelineDescriptor &desc) = 0;
 	[[nodiscard]] virtual RID create_pipeline(const gfx::ComputePipelineDescriptor &desc) = 0;
 	
+	
 	// USE ME!!
 	[[nodiscard]] virtual RID create_shader_pipeline(slang::IModule *module) = 0;
 	virtual void set_shader_parameter(RID pipeline_rid, const String &parameter_name, const void *data, size_t data_size) = 0;
@@ -1323,6 +1324,10 @@ public:
 	virtual void destroy_pipeline(const RID pipeline_rid) = 0;
 	
 	virtual void push_constants(const RID command_rid, const RID pipeline_layout_rid, const PushConstantRangeDescriptor& descriptor, const void *data) = 0;
+	virtual void push_data(const RID command_rid, const void *data, u32 data_size, u32 data_offset) = 0;
+	
+	virtual void bind_resource_heap(const RID command_rid, const RID buffer_rid);
+	
 	virtual void bind_index_buffer(const RID command_rid, const IndexBufferDescriptor &desc) = 0;
 	virtual void bind_vertex_buffer(const RID command_rid, const VertexBufferDescriptor &desc) = 0;
 	virtual void bind_vertex_buffers(const RID command_rid, const Vector<VertexBufferDescriptor> &desc) = 0;

@@ -25,7 +25,6 @@ using clock_type = std::chrono::steady_clock;
 #endif
 
 int main(int argc, char **argv) {
-	
 #ifdef HELIX_TRY_CATCH_ON_WHOLE_APP
 	try {
 #endif
@@ -64,14 +63,15 @@ int main(int argc, char **argv) {
 		
 		ImGui::StyleColorsDark();
 
+		Engine* engine = Engine::get_singleton();
+		
 		while (result.error() == OK && is_running.has_value() && is_running.value()) {
-			Engine::get_singleton()->work_lazy_tasks();
+			engine->work_lazy_tasks();
 			clock_type::duration delta = clock_type::now() - start_time;
 			is_running = Main::is_running();
 			start_time = clock_type::now();
 			if (is_running.has_value() && !is_running.value()) break;
 			result = Main::iterate(std::chrono::duration_cast<std::chrono::duration<f64>>(delta).count());
-			//std::cout.flush();
 		}
 		LightingSystem *lighting_system = LightingSystem::singleton();
 		lighting_system->dispose();

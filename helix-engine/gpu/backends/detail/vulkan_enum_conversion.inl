@@ -153,17 +153,25 @@ namespace vk::detail {
 		return VK_BLEND_OP_ADD;
 	}
 
-	constexpr VkBufferUsageFlags convert(const BitFlag<gfx::BufferUsage> buffer_usage) {
+	constexpr VkBufferUsageFlags2 convert(const BitFlag<gfx::BufferUsage> buffer_usage) {
 		using enum gfx::BufferUsage;
-		VkBufferUsageFlags flags = 0;
-		if (buffer_usage.has(eTransferSrc)) flags |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-		if (buffer_usage.has(eTransferDst)) flags |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-		if (buffer_usage.has(eUniform)) flags |= VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-		if (buffer_usage.has(eVertex)) flags |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-		if (buffer_usage.has(eIndex)) flags |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-		if (buffer_usage.has(eStorage)) flags |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-		if (buffer_usage.has(eShaderDeviceAddress)) flags |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-		if (buffer_usage.has(eIndirect)) flags |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+		VkBufferUsageFlags2 flags = 0;
+		if (buffer_usage.has(eTransferSrc)) flags |= VK_BUFFER_USAGE_2_TRANSFER_SRC_BIT;
+		if (buffer_usage.has(eTransferDst)) flags |= VK_BUFFER_USAGE_2_TRANSFER_DST_BIT;
+		if (buffer_usage.has(eUniformTexelBuffer)) flags |= VK_BUFFER_USAGE_2_UNIFORM_TEXEL_BUFFER_BIT;
+		if (buffer_usage.has(eStorageTexelBuffer)) flags |= VK_BUFFER_USAGE_2_STORAGE_TEXEL_BUFFER_BIT;
+		if (buffer_usage.has(eUniform)) flags |= VK_BUFFER_USAGE_2_UNIFORM_BUFFER_BIT;
+		if (buffer_usage.has(eStorage)) flags |= VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT;
+		if (buffer_usage.has(eIndex)) flags |= VK_BUFFER_USAGE_2_INDEX_BUFFER_BIT;
+		if (buffer_usage.has(eVertex)) flags |= VK_BUFFER_USAGE_2_VERTEX_BUFFER_BIT;
+		if (buffer_usage.has(eIndirect)) flags |= VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT;
+		if (buffer_usage.has(eShaderDeviceAddress)) flags |= VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT;
+		if (buffer_usage.has(eVideoDecodeSrc)) flags |= VK_BUFFER_USAGE_2_VIDEO_DECODE_SRC_BIT_KHR;
+		if (buffer_usage.has(eVideoDecodeDst)) flags |= VK_BUFFER_USAGE_2_VIDEO_DECODE_DST_BIT_KHR;
+		if (buffer_usage.has(eSamplerDescriptorBuffer)) flags |= VK_BUFFER_USAGE_2_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT;
+		if (buffer_usage.has(eResourceDescriptorBuffer)) flags |= VK_BUFFER_USAGE_2_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT;
+		if (buffer_usage.has(ePushDescriptorsDescriptorBuffer)) flags |= VK_BUFFER_USAGE_2_PUSH_DESCRIPTORS_DESCRIPTOR_BUFFER_BIT_EXT;
+		
 		return flags;
 	}
 

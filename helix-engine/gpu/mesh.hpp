@@ -36,6 +36,13 @@ struct SkinnedVertex {
 };
 #pragma pack(pop)
 
+struct DrawParams {
+	Mesh *mesh;
+	Mesh *material;
+	float4x4 modelMatrix;
+	float3x4 normalMatrix;
+};
+
 struct Vertex {
 	float3 position;
 	float3 normal;
@@ -144,7 +151,7 @@ private:
 		Vector<Vertex> &out_vertices
 	);
 
-	[[nodiscard]] GpuMesh process_primitive_into_separate_vector(
+	[[nodiscard]] GpuMesh process_primitive_to_individual_vectors(
 		gltf::Data &data,
 		gltf::Primitive const &primitive,
 		Vector<vec3> &position_vector,

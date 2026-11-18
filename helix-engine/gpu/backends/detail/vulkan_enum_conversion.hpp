@@ -10,7 +10,7 @@ namespace vk::detail {
 	constexpr [[nodiscard]] VkAttachmentStoreOp convert(const gfx::StoreOp store_op);
 	constexpr [[nodiscard]] VkBlendFactor convert(const gfx::BlendFactor blend_factor);
 	constexpr [[nodiscard]] VkBlendOp convert(const gfx::BlendOp blend_op);
-	constexpr [[nodiscard]] VkBufferUsageFlags convert(const BitFlag<gfx::BufferUsage> buffer_usage);
+	constexpr [[nodiscard]] VkBufferUsageFlags2 convert(const BitFlag<gfx::BufferUsage> buffer_usage);
 	constexpr [[nodiscard]] VkColorSpaceKHR convert(const gfx::ColorSpace color_space);
 	constexpr [[nodiscard]] VkCompareOp convert(const gfx::CompareOp compare_op);
 	//constexpr [[nodiscard]] VkComponentMapping convert(const gfx::SwizzleDescriptor swizzle_descriptor);
@@ -54,7 +54,7 @@ namespace vk::detail {
 	constexpr [[nodiscard]] AttachmentStoreOp convert_hpp(const gfx::StoreOp store_op) { return static_cast<AttachmentStoreOp>(convert(store_op)); }
 	constexpr [[nodiscard]] BlendFactor convert_hpp(const gfx::BlendFactor blend_factor) { return static_cast<BlendFactor>(convert(blend_factor)); }
 	constexpr [[nodiscard]] BlendOp convert_hpp(const gfx::BlendOp blend_op) { return static_cast<BlendOp>(convert(blend_op)); }
-	constexpr [[nodiscard]] BufferUsageFlags convert_hpp(const BitFlag<gfx::BufferUsage> buffer_usage) { return static_cast<BufferUsageFlags>(convert(buffer_usage)); }
+	constexpr [[nodiscard]] BufferUsageFlags2 convert_hpp(const BitFlag<gfx::BufferUsage> buffer_usage) { return static_cast<BufferUsageFlags2>(convert(buffer_usage)); }
 	constexpr [[nodiscard]] ColorSpaceKHR convert_hpp(const gfx::ColorSpace color_space) { return static_cast<ColorSpaceKHR>(convert(color_space)); }
 	constexpr [[nodiscard]] CompareOp convert_hpp(const gfx::CompareOp compare_op) { return	static_cast<CompareOp>(convert(compare_op)); }
 	constexpr [[nodiscard]] ComponentSwizzle convert_hpp(const gfx::Swizzle swizzle) { return static_cast<ComponentSwizzle>(convert(swizzle)); }

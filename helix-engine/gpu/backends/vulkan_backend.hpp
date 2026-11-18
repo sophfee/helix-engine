@@ -97,6 +97,10 @@ namespace vulkan {
 		Vector<DescriptorSetImageReference> sampled_images;
 	};
 	
+	template <gfx::BufferUsage e> struct is_buffer_usage_2_flag : std::false_type {};
+#define BUFFER_USAGE_2_FLAG(E) template <> struct is_buffer_usage_2_flag< E > : std::true_type {};
+	BUFFER_USAGE_2_FLAG(gfx::BufferUsage::eResourceDescriptorBuffer)
+	
 #ifdef _DEBUG
 	VKAPI_ATTR VkBool32 VKAPI_CALL vkDebugMessengerCallback(
 		VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
@@ -224,6 +228,20 @@ public:
 	
 	// graphics pipeline
 	
+protected: // helpers
+	void pipeline_setup_stages(const GraphicsPipelineDescriptor &desc, Vector<vk::PipelineShaderStageCreateInfo> &stages) const;
+	static void pipeline_setup_vertex_input(const GraphicsPipelineDescriptor &desc, vk::PipelineVertexInputStateCreateInfo &vertex_input_info);
+	static void pipeline_setup_input_assembly(const GraphicsPipelineDescriptor &desc, vk::PipelineInputAssemblyStateCreateInfo &input_assembly_info);
+	static void pipeline_setup_viewport_scissor(const GraphicsPipelineDescriptor &desc, vk::PipelineViewportStateCreateInfo &viewport_state_info);
+	static void pipeline_setup_rasterization(const GraphicsPipelineDescriptor &desc, vk::PipelineRasterizationStateCreateInfo &rasterization_info);
+	static void pipeline_setup_multisample(const GraphicsPipelineDescriptor &desc, vk::PipelineMultisampleStateCreateInfo &multisampling_info);
+	static vk::StencilOpState pipeline_setup_stencil_op_state(const gfx::StencilOpDescriptor &stencil_op_desc);
+	static void pipeline_setup_depth_stencil(const GraphicsPipelineDescriptor &desc, vk::PipelineDepthStencilStateCreateInfo &depth_stencil_info);
+	static void pipeline_setup_color_blend(const GraphicsPipelineDescriptor &desc, vk::PipelineColorBlendStateCreateInfo &color_blend_info);
+	static void pipeline_setup_dynamic_states(const GraphicsPipelineDescriptor &desc, vk::PipelineDynamicStateCreateInfo &dynamic_state_info);
+	static void pipeline_setup_rendering_info(const GraphicsPipelineDescriptor &desc, vk::PipelineRenderingCreateInfo &rendering_info);
+	
+public:
 	RID create_pipeline(const GraphicsPipelineDescriptor &desc) override;
 	RID create_pipeline(const gfx::ComputePipelineDescriptor &desc) override;
 	
@@ -253,9 +271,11 @@ public:
 	void transition(RID command_rid, const ImageTransitionDescriptor &descriptor);
 	void transition(RID command_rid, RID image, gfx::ImageLayout layout, BitFlag<gfx::Access> access, BitFlag<gfx::PipelineStage> stage, ImageSubresourceDescriptor subresource);
 	void transition(RID command_rid, const Vector<ImageTransitionDescriptor> &descriptors);
+	void push_constants(const RID command_rid, const RID pipeline_layout_rid, const PushConstantRangeDescriptor &descriptor, const void *data) override;
+	void push_data(const RID command_rid, const void *data, u32 data_size, u32 data_offset) override;
+	void bind_index_buffer(const RID command_rid, const IndexBufferDescriptor &desc) override;
 	void bind_vertex_buffer(const RID command_rid, const VertexBufferDescriptor &desc) override;
 	void bind_vertex_buffers(const RID command_rid, const Vector<VertexBufferDescriptor> &desc) override;
-	void bind_index_buffer(const RID command_rid, const IndexBufferDescriptor &desc) override;
 	void DrawIndexed(RID command_rid, std::uint32_t first_index, std::uint32_t index_count);
 	void draw_indexed(RID command_rid, std::uint32_t index_count, std::uint32_t instance_count, std::uint32_t first_index, std::int32_t vertex_offset, std::uint32_t first_instance) override;
 	void draw_indexed_indirect(RID command_rid, RID buffer, u64 buffer_offset, RID count_buffer, u64 count_buffer_offset, u32 max_draw_count, u32 stride) override;
@@ -264,7 +284,7 @@ public:
 	void set_depth_write_enable(RID command_rid, bool enable) override;
 	
 	void dispatch(RID command_rid, uvec3 groups) override;
-	void dispatch(RID command_rid, u32 groups_x, u32 groups_y, u32 groups_z) override;void push_constants(const RID command_rid, const RID pipeline_layout_rid, const PushConstantRangeDescriptor &descriptor, const void *data) override;
+	void dispatch(RID command_rid, u32 groups_x, u32 groups_y, u32 groups_z) override;
 	void dispatch_mesh(RID command_rid, uvec3 groups) override;
 	void dispatch_mesh(RID command_rid, u32 groups_x, u32 groups_y, u32 groups_z) override;
 	[[nodiscard]] vk::CommandBuffer get_command_buffer(RID id) const;
@@ -304,6 +324,7 @@ public:
 	
 private:
 	void create_instance();
+	void query_adapter_limits();
 	void request_adapter();
 	void create_device_and_queues();
 	void create_allocator();
@@ -325,9 +346,10 @@ private:
 	vk::Device device_;
 #ifdef _DEBUG
 public:
-	VkDebugUtilsMessengerEXT debug_messenger_;
+	vk::DebugUtilsMessengerEXT debug_messenger_;
 	
 	struct {
+		// VK_EXT_debug_utils
 		PFN_vkCreateDebugUtilsMessengerEXT vkCreateDebugUtilsMessengerEXT{ nullptr };
 		PFN_vkDestroyDebugUtilsMessengerEXT vkDestroyDebugUtilsMessengerEXT{ nullptr };
 		PFN_vkCmdBeginDebugUtilsLabelEXT vkCmdBeginDebugUtilsLabelEXT{ nullptr };
@@ -337,16 +359,27 @@ public:
 		PFN_vkQueueInsertDebugUtilsLabelEXT vkQueueInsertDebugUtilsLabelEXT{ nullptr };
 		PFN_vkQueueEndDebugUtilsLabelEXT vkQueueEndDebugUtilsLabelEXT{ nullptr };
 		PFN_vkSetDebugUtilsObjectNameEXT vkSetDebugUtilsObjectNameEXT{ nullptr };
+		// VK_EXT_mesh_shader
 		PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasks{nullptr};
 		PFN_vkCmdDrawMeshTasksIndirectEXT vkCmdDrawMeshTasksIndirect{nullptr};
+		// VK_EXT_shader_object
 		PFN_vkCreateShadersEXT vkCreateShaders{nullptr};
 		PFN_vkDestroyShaderEXT vkDestroyShader{nullptr};
 		PFN_vkCmdBindShadersEXT vkCmdBindShaders{nullptr};
+		// VK_EXT_descriptor_heap
+		PFN_vkCmdBindResourceHeapEXT vkCmdBindResourceHeap{nullptr};
+		PFN_vkCmdBindSamplerHeapEXT vkCmdBindSamplerHeap{nullptr};
+		PFN_vkCmdPushDataEXT vkCmdPushData{nullptr};
+		PFN_vkGetImageOpaqueCaptureDataEXT vkGetImageOpaqueCaptureData{nullptr};
+		PFN_vkGetPhysicalDeviceDescriptorSizeEXT vkGetPhysicalDeviceDescriptorSize{nullptr};
+		PFN_vkWriteResourceDescriptorsEXT vkWriteResourceDescriptors{nullptr};
+		PFN_vkWriteSamplerDescriptorsEXT vkWriteSamplerDescriptors{nullptr};
 	} ext;
 	
 	void load_instance_extension_functions();
 	void load_device_extension_functions();
 	
+	// VK_EXT_debug_utils
 	VkResult vkCreateDebugUtilsMessenger(VkInstance instance, const VkDebugUtilsMessengerCreateInfoEXT* pCreateInfo, const VkAllocationCallbacks* pAllocator, VkDebugUtilsMessengerEXT* pMessenger);
 	void vkDestroyDebugUtilsMessenger(VkInstance instance, VkDebugUtilsMessengerEXT messenger, const VkAllocationCallbacks* pAllocator);
 	void vkCmdBeginDebugUtilsLabel(VkCommandBuffer commandBuffer, const VkDebugUtilsLabelEXT* pLabelInfo);
@@ -356,15 +389,24 @@ public:
 	void vkQueueInsertDebugUtilsLabel(VkQueue queue, const VkDebugUtilsLabelEXT* pLabelInfo);
 	void vkQueueEndDebugUtilsLabel(VkQueue queue);
 	VkResult vkSetDebugUtilsObjectName(VkDevice device, const VkDebugUtilsObjectNameInfoEXT* pNameInfo);
+	// VK_EXT_mesh_shaders
 	void vkCmdDrawMeshTasks(VkCommandBuffer commandBuffer, uint32_t groupCountX, uint32_t groupCountY, uint32_t groupCountZ);
 	void vkCmdDrawMeshTasksIndirect(VkCommandBuffer commandBuffer, VkBuffer buffer, VkDeviceSize offset, uint32_t drawCount, uint32_t stride);
+	// VK_EXT_shader_object
 	VkResult vkCreateShaders(VkDevice device, uint32_t createInfoCount, const VkShaderCreateInfoEXT* pCreateInfos, const VkAllocationCallbacks* pAllocator, VkShaderEXT* pShaders);
 	void vkDestroyShader(VkDevice device, VkShaderEXT shader, const VkAllocationCallbacks* pAllocator);
 	void vkCmdBindShaders(VkCommandBuffer commandBuffer, uint32_t stageCount, const VkShaderStageFlagBits* pStages, const VkShaderEXT* pShaders);
+	// VK_EXT_descriptor_heap
+	void vkCmdBindResourceHeap(VkCommandBuffer commandBuffer, const VkBindHeapInfoEXT *pBindInfo);
+	void vkCmdBindSamplerHeap(VkCommandBuffer commandBuffer, const VkBindHeapInfoEXT *pBindInfo);
+	void vkCmdPushData(VkCommandBuffer commandBuffer, const VkPushDataInfoEXT *pPushData);
+	VkResult vkGetImageOpaqueCaptureData(VkDevice device, uint32_t imageCount, const VkImage *pImages, VkHostAddressRangeEXT *pDatas);
+	VkDeviceSize vkGetPhysicalDeviceDescriptorSize(VkPhysicalDevice physicalDevice, VkDescriptorType descriptorType);
+	VkResult vkWriteResourceDescriptors(VkDevice device, uint32_t resourceCount, const VkResourceDescriptorInfoEXT *pResources, const VkHostAddressRangeEXT *pDescriptors);
+	VkResult vkWriteSamplerDescriptors(VkDevice device, uint32_t samplerCount, const VkSamplerCreateInfo *pSamplers, const VkHostAddressRangeEXT *pDescriptors);
 	
 private:
 #endif
-	std::uint64_t allocations_ = 0;
 	
 	SlotPool<vulkan::BufferStorage> buffers_;
 	SlotPool<vulkan::ImageStorage> images_;
@@ -422,10 +464,86 @@ private:
 	u32 compute_queue_family_index_;
 	u32 transfer_queue_family_index_;
 	u32 current_graphics_queue = 0;
+	
+	struct {
+		using Size = vk::DeviceSize;
+		
+		Size max_resource_size = 0llu;
+		Size max_push_data_size = 0llu;
+		
+		Size min_resource_reserved_size = 0llu;
+		Size min_sampler_reserved_size = 0llu;
+		Size min_sampler_reserved_size_with_embedded = 0llu;
+		
+		Size image_stride = 0llu;
+		Size image_alignment = 0llu;
+		
+		Size buffer_stride = 0llu;
+		Size buffer_alignment = 0llu;
+		
+		Size sampler_stride = 0llu;
+		Size sampler_alignment = 0llu;
+		
+		// specifics
+		Size sampler_size = 0llu;
+		Size combined_image_sampler_size = 0llu;
+		Size sampled_image_size = 0llu;
+		Size storage_image_size = 0llu;
+		Size uniform_texel_buffer_size = 0llu;
+		Size storage_texel_buffer_size = 0llu;
+		Size uniform_buffer_size = 0llu;
+		Size storage_buffer_size = 0llu;
+		
+	} descriptor_heap_info;
+	
 	bool deleted_ = false;
 	bool imgui_has_fully_uploaded = false;
 	bool imgui_must_end_full_upload = false;
 };
+
+namespace gfx {
+	class DispatchExtender : public vk::detail::DispatchLoaderBase {
+	public:
+		static DispatchExtender instance;
+		
+		// VK_EXT_debug_utils
+		PFN_vkCreateDebugUtilsMessengerEXT vkCreateDebugUtilsMessengerEXT{ nullptr };
+		PFN_vkDestroyDebugUtilsMessengerEXT vkDestroyDebugUtilsMessengerEXT{ nullptr };
+		PFN_vkCmdBeginDebugUtilsLabelEXT vkCmdBeginDebugUtilsLabelEXT{ nullptr };
+		PFN_vkCmdInsertDebugUtilsLabelEXT vkCmdInsertDebugUtilsLabelEXT{ nullptr };
+		PFN_vkCmdEndDebugUtilsLabelEXT vkCmdEndDebugUtilsLabelEXT{ nullptr };
+		PFN_vkQueueBeginDebugUtilsLabelEXT vkQueueBeginDebugUtilsLabelEXT{ nullptr };
+		PFN_vkQueueInsertDebugUtilsLabelEXT vkQueueInsertDebugUtilsLabelEXT{ nullptr };
+		PFN_vkQueueEndDebugUtilsLabelEXT vkQueueEndDebugUtilsLabelEXT{ nullptr };
+		PFN_vkSetDebugUtilsObjectNameEXT vkSetDebugUtilsObjectNameEXT{ nullptr };
+		// VK_EXT_mesh_shader
+		PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT{nullptr};
+		PFN_vkCmdDrawMeshTasksIndirectEXT vkCmdDrawMeshTasksIndirectEXT{nullptr};
+		// VK_EXT_shader_object
+		PFN_vkCreateShadersEXT vkCreateShadersEXT{nullptr};
+		PFN_vkDestroyShaderEXT vkDestroyShaderEXT{nullptr};
+		PFN_vkCmdBindShadersEXT vkCmdBindShadersEXT{nullptr};
+		// VK_EXT_descriptor_heap
+		PFN_vkCmdBindResourceHeapEXT vkCmdBindResourceHeapEXT{nullptr};
+		PFN_vkCmdBindSamplerHeapEXT vkCmdBindSamplerHeapEXT{nullptr};
+		PFN_vkCmdPushDataEXT vkCmdPushDataEXT{nullptr};
+		PFN_vkGetImageOpaqueCaptureDataEXT vkGetImageOpaqueCaptureDataEXT{nullptr};
+		PFN_vkGetPhysicalDeviceDescriptorSizeEXT vkGetPhysicalDeviceDescriptorSizeEXT{nullptr};
+		PFN_vkWriteResourceDescriptorsEXT vkWriteResourceDescriptorsEXT{nullptr};
+		PFN_vkWriteSamplerDescriptorsEXT vkWriteSamplerDescriptorsEXT{nullptr};
+	};
+	
+	static const DispatchExtender& dispatch()
+	{
+		return DispatchExtender::instance;
+	}
+	static DispatchExtender& dispatch_mutable()
+	{
+		return DispatchExtender::instance;
+	}
+	
+	
+}
 
 // Verify that VulkanGraphicsDriverBackend satisfies the GraphicsBackend concept
 //static_assert(Backend<VkGraphicsBackend>, 
