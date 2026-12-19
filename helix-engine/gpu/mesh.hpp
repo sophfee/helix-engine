@@ -43,12 +43,16 @@ struct DrawParams {
 	float3x4 normalMatrix;
 };
 
+/**
+ * \brief USE <code>gfx::Vertex</code>!!!!!!
+ * \see <code>gfx::Vertex</code>
+ */
 struct Vertex {
 	float3 position;
 	float3 normal;
+	float2 uv;
 	float4 tangent;
-	float4 color0;
-	float2 texcoord0;
+	float4 color;
 	//float2 texcoord1;
 
 	static VertexInputDescriptor input_state() {
@@ -75,13 +79,13 @@ struct Vertex {
 				.location = 3,
 				.binding = 0,
 				.format = gfx::Format::eRg32Sfloat,
-				.offset = offsetof(Vertex, texcoord0)
+				.offset = offsetof(Vertex, uv)
 			},
 			VertexInputAttributeDescriptor{
 				.location = 4,
 				.binding = 0,
 				.format = gfx::Format::eRgba32Sfloat,
-				.offset = offsetof(Vertex, color0)
+				.offset = offsetof(Vertex, color)
 			}
 		};
 		VertexInputBindingDescriptor binding_descriptor = {
@@ -140,25 +144,26 @@ public:
 	void draw_sub_mesh(RenderPassInfo const &info, size_t submesh);
 	void draw_all_sub_meshes(RenderPassInfo const &info);
 	void set_material(size_t index, SharedPtr<Material> const &material);
-private:
+	RID get_mesh_array_rid() const;
 	
+private:
 	void process_mesh(gltf::Data &data, gltf::Mesh const &mesh, Vector<SharedPtr<gltf::Buffer>> &views);
 	void process_mesh_and_skin(gltf::Data &data, gltf::Mesh &mesh, gltf::skin &skin);;
 
 	static void process_primitive_into_vertex_vector(
 		gltf::Data &data,
 		gltf::Primitive const &primitive,
-		Vector<Vertex> &out_vertices
+		Vector<gfx::Vertex> &out_vertices
 	);
 
 	[[nodiscard]] GpuMesh process_primitive_to_individual_vectors(
 		gltf::Data &data,
 		gltf::Primitive const &primitive,
-		Vector<vec3> &position_vector,
-		Vector<vec3> &normal_vector,
-		Vector<vec4> &tangent_vector,
-		Vector<vec2> &texcoord0_vector,
-		Vector<vec2> &texcoord1_vector
+		Vector<float3> &position_vector,
+		Vector<float3> &normal_vector,
+		Vector<float4> &tangent_vector,
+		Vector<float2> &texcoord0_vector,
+		Vector<float2> &texcoord1_vector
 	);
 
 public:
@@ -214,4 +219,7 @@ private:
 	
 	size_t primitive_count_ = 0;
 	//std::vector<Primitive> buffers_;
+	
+	Vector<RID> meshes_;
+	RID mesh_array_;
 };

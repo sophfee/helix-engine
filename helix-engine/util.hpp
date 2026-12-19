@@ -133,8 +133,16 @@ namespace util {
 		std::sort(vec.begin(), vec.end(), comparator);
 		vec.erase(std::unique(vec.begin(), vec.end(), comparator), vec.end());
 	}
-	
-	
+}
+
+/** This function is taken from https://github.com/SaschaWillems/Vulkan
+ * @copyright Copyright (C) 2016-2026 by Sascha Willems - www.saschawillems.de, This code is licensed under the MIT license (MIT) (http://opensource.org/licenses/MIT)
+ * @brief Return `value` aligned to `alignment`
+ */
+template<typename T>
+constexpr T aligned_size(T value, T alignment)
+{
+	return (((value + (alignment - 1)) / alignment) * alignment);
 }
 
 #define vec2_zero (glm::vec2(0.0f, 0.0f))

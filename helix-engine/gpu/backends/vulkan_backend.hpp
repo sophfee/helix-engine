@@ -4,7 +4,9 @@
 #include <vulkan/vulkan.hpp>
 #include <vma/vk_mem_alloc.hpp>
 
+
 // Forward declarations
+class DrawList;
 class Window;
 
 //#define VMA_DEBUG_LOG_FORMAT(format, ...) do { \
@@ -28,6 +30,8 @@ namespace vulkan {
 	struct ImageViewStorage {
 		vk::ImageView image_view;
 		RID image;
+		vk::ImageViewCreateInfo create_info; // used for descriptor_heaps
+		u8 descriptor_blob[128]; // 128 for compatability, idk the biggest size is
 	};
 	struct ImageStorage {
 #ifdef _DEBUG
@@ -50,6 +54,96 @@ namespace vulkan {
 		vk::Fence fence;
 		vk::CommandBuffer command_buffer;
 		vk::CommandPool owning_pool;
+	};
+	
+	struct GpuMaterialStorage {
+		uint2 albedo;
+		uint2 normal;
+		uint2 orm;
+		uint2 extra;
+	};
+	
+	struct CpuMaterialStorage {
+		RID buffer;
+		UnorderedMap<String, RID> textures;
+		UnorderedMap<String, u32> bindings;
+	};
+	
+	struct MeshStorage {
+		struct CpuStagingData {
+			Vector<gfx::Vertex> vertices;
+			Vector<u32> indices;
+		};
+		struct GpuMeshStorage {
+			vk::DeviceAddress material;
+			vk::DeviceAddress vertices;
+			vk::DeviceAddress indices;
+			u32 index_count;
+		};
+		UniquePtr<CpuStagingData> staging_data;
+		RID material;
+		RID buffer;
+		Size vertex_offset;
+		Size vertex_count;
+		Size index_offset;
+		Size index_count;
+		vk::DeviceAddress buffer_address;
+		GpuMeshStorage* mapped_address;
+	};
+	
+	struct GpuMeshArrayStorage {
+		u32 mesh_count;
+		u32 padding;
+		vk::DeviceAddress array_of_meshes;
+	};
+	
+	struct CpuMeshArrayStorage {
+		Vector<RID> meshes;
+		RID buffer;
+	};
+	
+	constexpr auto draw_batch_capacity = 1024;
+	
+	struct CpuDrawBatchItem {
+		
+		float4x4 model;
+		/**
+		 * \brief <code>float3x4</code> is better for memory alignment as <code>float3x3 == 9 * 4 == 36 bytes</code> which is a 4-byte alignment,
+		 * generally matrices should be on a 16-byte alignment, which <code>float3x4</code> is. 
+		 */
+		float3x4 normal;
+		float2 padding;
+		RID mesh_array;
+	};
+	
+	struct GpuDrawBatchItem {
+		float4x4 model;
+		/**
+		 * \brief <code>float3x4</code> is better for memory alignment as <code>float3x3 == 9 * 4 == 36 bytes</code> which is a 4-byte alignment,
+		 * generally matrices should be on a 16-byte alignment, which <code>float3x4</code> is. 
+		 */
+		float3x4 normal;
+		float2 padding;
+		vk::DeviceAddress mesh_array;
+	};
+	
+	struct GpuDrawBatchStorage {
+		VkDrawIndirectCommand indirect_commands[draw_batch_capacity * 16];
+		GpuDrawBatchItem items[draw_batch_capacity];
+		uint2 draw_id_to_item_and_mesh_array[draw_batch_capacity * 16];
+		u32 command_count;
+	};
+	
+	struct CpuDrawBatchStorage {
+		SlotPool<CpuDrawBatchItem> items;
+		RID buffer, resource_heap, sampler_heap;
+		Size resource_heap_reserved_range_offset;
+		Size resource_heap_reserved_range_size;
+		Size resource_heap_size;
+		Size sampler_heap_reserved_range_offset;
+		Size sampler_heap_reserved_range_size;
+		Size sampler_heap_size;
+		GpuDrawBatchStorage* mapped_address;
 	};
 	
 	struct ShaderStorage {
@@ -147,6 +241,7 @@ public:
 	[[nodiscard]] void* get_mapped_data(RID id) override;
 	[[nodiscard]] GpuDeviceAddress get_buffer_virtual_address(RID id) override;
 	void flush_buffer(RID buffer_rid, ivec2 range) override;
+	size_t get_buffer_size(RID rid);
 	[[nodiscard]] vk::Buffer get_buffer(RID id);
 	[[nodiscard]] VmaAllocation get_buffer_allocation(RID id);
 	[[nodiscard]] VmaAllocationInfo get_buffer_allocation_info(RID id);
@@ -182,6 +277,54 @@ public:
 	[[nodiscard]] RID get_default_sampler() const override;
 	[[nodiscard]] vk::Sampler get_sampler(const RID id) const;
 	
+	RID create_material() override;
+	void material_set_texture(RID material, const char *name, RID texture) override;
+	void destroy_material(RID material) override;
+	
+	const vulkan::CpuMaterialStorage &get_material_storage(RID id) const;
+	vulkan::CpuMaterialStorage &get_material_storage(RID id);
+	
+	RID create_mesh() override;
+	void mesh_set_vertex_data(RID mesh, const gfx::Vertex *vertices, std::size_t vertex_count) override;
+	void mesh_set_vertex_data(RID mesh, const Vector<gfx::Vertex> &vertices) override;
+	void mesh_set_index_data(RID mesh, const gfx::Index *indices, std::size_t index_count) override;
+	void mesh_set_index_data(RID mesh, const Vector<gfx::Index> &indices) override;
+	void mesh_set_material(RID mesh, RID material) override;
+	void mesh_push_updates(RID mesh) override;
+	void destroy_mesh(RID mesh_rid) override;
+	
+	const vulkan::MeshStorage &get_mesh_storage(RID id) const;
+	vulkan::MeshStorage &get_mesh_storage(RID id);
+	
+	[[nodiscard]] RID create_mesh_array() override;
+	void mesh_array_push(RID mesh_array, RID mesh) override;
+	void mesh_array_pop(RID mesh_array) override;
+	void mesh_array_remove_at(RID mesh_array, u32 index) override;
+	void mesh_array_set(RID mesh_array, u32 index, RID mesh) override;
+	[[nodiscard]] RID mesh_array_get(RID mesh_array, u32 index) override;
+	[[nodiscard]] u32 mesh_array_size(RID mesh_array) override;
+	void update_mesh_array(RID mesh_array) override;
+	void destroy_mesh_array(RID mesh_array_rid) override;
+	vulkan::CpuMeshArrayStorage & get_mesh_array_storage(RID rid);
+	const vulkan::CpuMeshArrayStorage & get_mesh_array_storage(RID rid) const;
+	
+	[[nodiscard]] RID create_draw_batch() override;
+	
+	RID draw_batch_create_item(RID draw_batch) override;
+	void draw_batch_item_set_mesh_array(RID draw_batch, RID item, RID mesh_array) override;
+	void draw_batch_item_set_model(RID draw_batch, RID item, const float4x4 &model) override;
+	void draw_batch_item_set_normal(RID draw_batch, RID item, const float3x4 &normal) override;
+	void draw_batch_remove_item(RID draw_batch, RID item) override;
+	
+	void update_draw_batch(RID draw_batch) override;
+	
+	void draw_batch(RID command, RID draw_batch) override;
+	
+	void destroy_draw_batch(RID draw_batch_rid) override;
+	
+	[[nodiscard]] vulkan::CpuDrawBatchStorage &get_draw_batch_storage(RID id);
+	[[nodiscard]] const vulkan::CpuDrawBatchStorage &get_draw_batch_storage(RID id) const;
+	
 	// bind group layout (descriptor set layout)
 	RID create_bind_group_layout(const BindGroupLayoutDescriptor &bind_group_layout_descriptor) override;
 	void destroy_bind_group_layout(RID id) override;
@@ -196,6 +339,10 @@ public:
 	[[nodiscard]] vk::DescriptorSet get_bind_group(RID id) const;
 	[[nodiscard]] const vulkan::DescriptorSetStorage& get_bind_group_storage(RID id) const;
 	[[nodiscard]] vulkan::DescriptorSetStorage& get_bind_group_storage(RID id);
+	
+	// TEMP, descriptor heap stuff mostly for testing
+	void write_resource_descriptors(const Vector<vk::ResourceDescriptorInfoEXT> &infos, const Vector<vk::HostAddressRangeEXT> &host_address_ranges) const;
+	
 	// shader
 	
 	[[nodiscard]] RID create_shader(const SpirvDescriptor &spirv_descriptor) override;
@@ -230,16 +377,16 @@ public:
 	
 protected: // helpers
 	void pipeline_setup_stages(const GraphicsPipelineDescriptor &desc, Vector<vk::PipelineShaderStageCreateInfo> &stages) const;
-	static void pipeline_setup_vertex_input(const GraphicsPipelineDescriptor &desc, vk::PipelineVertexInputStateCreateInfo &vertex_input_info);
-	static void pipeline_setup_input_assembly(const GraphicsPipelineDescriptor &desc, vk::PipelineInputAssemblyStateCreateInfo &input_assembly_info);
-	static void pipeline_setup_viewport_scissor(const GraphicsPipelineDescriptor &desc, vk::PipelineViewportStateCreateInfo &viewport_state_info);
-	static void pipeline_setup_rasterization(const GraphicsPipelineDescriptor &desc, vk::PipelineRasterizationStateCreateInfo &rasterization_info);
-	static void pipeline_setup_multisample(const GraphicsPipelineDescriptor &desc, vk::PipelineMultisampleStateCreateInfo &multisampling_info);
-	static vk::StencilOpState pipeline_setup_stencil_op_state(const gfx::StencilOpDescriptor &stencil_op_desc);
-	static void pipeline_setup_depth_stencil(const GraphicsPipelineDescriptor &desc, vk::PipelineDepthStencilStateCreateInfo &depth_stencil_info);
-	static void pipeline_setup_color_blend(const GraphicsPipelineDescriptor &desc, vk::PipelineColorBlendStateCreateInfo &color_blend_info);
-	static void pipeline_setup_dynamic_states(const GraphicsPipelineDescriptor &desc, vk::PipelineDynamicStateCreateInfo &dynamic_state_info);
-	static void pipeline_setup_rendering_info(const GraphicsPipelineDescriptor &desc, vk::PipelineRenderingCreateInfo &rendering_info);
+	//static void pipeline_setup_vertex_input(const GraphicsPipelineDescriptor &desc, vk::PipelineVertexInputStateCreateInfo &vertex_input_info);
+	//static void pipeline_setup_input_assembly(const GraphicsPipelineDescriptor &desc, vk::PipelineInputAssemblyStateCreateInfo &input_assembly_info);
+	// static void pipeline_setup_viewport_scissor(const GraphicsPipelineDescriptor &desc, vk::PipelineViewportStateCreateInfo &viewport_state_info);
+	//void pipeline_setup_rasterization(const GraphicsPipelineDescriptor &desc, vk::PipelineRasterizationStateCreateInfo &rasterization_info);
+	//static void pipeline_setup_multisample(const GraphicsPipelineDescriptor &desc, vk::PipelineMultisampleStateCreateInfo &multisampling_info);
+	//static vk::StencilOpState pipeline_setup_stencil_op_state(const gfx::StencilOpDescriptor &stencil_op_desc);
+	//static void pipeline_setup_depth_stencil(const GraphicsPipelineDescriptor &desc, vk::PipelineDepthStencilStateCreateInfo &depth_stencil_info);
+	//static void pipeline_setup_color_blend(const GraphicsPipelineDescriptor &desc, vk::PipelineColorBlendStateCreateInfo &color_blend_info);
+	//static void pipeline_setup_dynamic_states(const GraphicsPipelineDescriptor &desc, vk::PipelineDynamicStateCreateInfo &dynamic_state_info);
+	//static void pipeline_setup_rendering_info(const GraphicsPipelineDescriptor &desc, vk::PipelineRenderingCreateInfo &rendering_info);
 	
 public:
 	RID create_pipeline(const GraphicsPipelineDescriptor &desc) override;
@@ -273,6 +420,7 @@ public:
 	void transition(RID command_rid, const Vector<ImageTransitionDescriptor> &descriptors);
 	void push_constants(const RID command_rid, const RID pipeline_layout_rid, const PushConstantRangeDescriptor &descriptor, const void *data) override;
 	void push_data(const RID command_rid, const void *data, u32 data_size, u32 data_offset) override;
+	void bind_resource_heap(const RID command_rid, const RID buffer_rid) override;
 	void bind_index_buffer(const RID command_rid, const IndexBufferDescriptor &desc) override;
 	void bind_vertex_buffer(const RID command_rid, const VertexBufferDescriptor &desc) override;
 	void bind_vertex_buffers(const RID command_rid, const Vector<VertexBufferDescriptor> &desc) override;
@@ -404,7 +552,7 @@ public:
 	VkDeviceSize vkGetPhysicalDeviceDescriptorSize(VkPhysicalDevice physicalDevice, VkDescriptorType descriptorType);
 	VkResult vkWriteResourceDescriptors(VkDevice device, uint32_t resourceCount, const VkResourceDescriptorInfoEXT *pResources, const VkHostAddressRangeEXT *pDescriptors);
 	VkResult vkWriteSamplerDescriptors(VkDevice device, uint32_t samplerCount, const VkSamplerCreateInfo *pSamplers, const VkHostAddressRangeEXT *pDescriptors);
-	
+
 private:
 #endif
 	
@@ -412,6 +560,10 @@ private:
 	SlotPool<vulkan::ImageStorage> images_;
 	SlotPool<vulkan::ImageViewStorage> image_views_;
 	SlotPool<vk::Sampler> samplers_;
+	SlotPool<vulkan::CpuMaterialStorage> materials_;
+	SlotPool<vulkan::MeshStorage> meshes_;
+	SlotPool<vulkan::CpuMeshArrayStorage> mesh_arrays_;
+	SlotPool<vulkan::CpuDrawBatchStorage> draw_batches_;
 	SlotPool<vulkan::ShaderStorage> shader_modules_;
 	SlotPool<vk::CommandPool> command_pools_;
 	SlotPool<vk::Fence> fences_;
@@ -465,11 +617,18 @@ private:
 	u32 transfer_queue_family_index_;
 	u32 current_graphics_queue = 0;
 	
+#ifdef _DEBUG
+	std::jthread fault_polling_thread_;
+#endif
+	
+public:
 	struct {
 		using Size = vk::DeviceSize;
 		
 		Size max_resource_size = 0llu;
 		Size max_push_data_size = 0llu;
+		Size resource_heap_alignment = 0llu;
+		Size sampler_heap_alignment = 0llu;
 		
 		Size min_resource_reserved_size = 0llu;
 		Size min_sampler_reserved_size = 0llu;
@@ -493,12 +652,14 @@ private:
 		Size storage_texel_buffer_size = 0llu;
 		Size uniform_buffer_size = 0llu;
 		Size storage_buffer_size = 0llu;
-		
 	} descriptor_heap_info;
-	
+private:
 	bool deleted_ = false;
 	bool imgui_has_fully_uploaded = false;
 	bool imgui_must_end_full_upload = false;
+	
+public:
+	friend class ::DrawList;
 };
 
 namespace gfx {
@@ -541,8 +702,6 @@ namespace gfx {
 	{
 		return DispatchExtender::instance;
 	}
-	
-	
 }
 
 // Verify that VulkanGraphicsDriverBackend satisfies the GraphicsBackend concept

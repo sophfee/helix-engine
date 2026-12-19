@@ -36,7 +36,9 @@ EditorCamera3D::EditorCamera3D(SharedPtr<SceneTree> const &scene_tree, const RID
 	
 	make_current();
 }
-void EditorCamera3D::update(f64 const delta_time) {
+void EditorCamera3D::update(f64 const dt) {
+	f64 delta_time = glm::clamp(dt, 0.05, 1.0);
+	
 	Window &win = *get_window();
 	vec2 input = win.axis2(eD, eA, eW, eS);
 	// Sensitivity
@@ -90,6 +92,7 @@ void EditorCamera3D::update(f64 const delta_time) {
 		transform.dirty_[0] = true;
 		transform.dirty_[1] = true;
 	}
+	
 
 	//CameraData* camera_data = (CameraData*)GraphicsDriver::get()->buffer_mapped_data(camera_buffer_);
 	//camera_data->view = viewMatrix();

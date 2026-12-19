@@ -15,18 +15,34 @@ constexpr const char* const search_paths[] = {
 ShaderManager::ShaderManager() {
 	slang::createGlobalSession(global_session_.writeRef());
 	
-	slang::TargetDesc targetDesc = {};
-	targetDesc.format = SLANG_SPIRV;
-	targetDesc.profile = global_session_->findProfile("spirv_1_6");
+	slang::TargetDesc target_desc = {};
+	target_desc.format = SLANG_SPIRV;
+	target_desc.profile = global_session_->findProfile("spirv_1_6");
 	
-	slang::SessionDesc sessionDesc{
-		.targets = &targetDesc,
+	Vector compiler_option_entries = {
+		slang::CompilerOptionEntry{
+			.name = slang::CompilerOptionName::ForceCLayout,
+			.value = slang::CompilerOptionValue{.intValue0 = 1}
+		},
+		slang::CompilerOptionEntry{
+			.name = slang::CompilerOptionName::Capability,
+			.value = slang::CompilerOptionValue{
+				.kind=slang::CompilerOptionValueKind::Int,
+				.intValue0 = global_session_->findCapability("spvDescriptorHeapEXT"),
+			}
+		}
+	};
+
+	const slang::SessionDesc session_desc{
+		.targets = &target_desc,
 		.targetCount = 1,
 		.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR,
 		.searchPaths = search_paths,
-		.searchPathCount = 4
+		.searchPathCount = 4,
+		.compilerOptionEntries = compiler_option_entries.data(),
+		.compilerOptionEntryCount = static_cast<u32>(compiler_option_entries.size())
 	};
-	global_session_->createSession(sessionDesc, session_.writeRef());
+	global_session_->createSession(session_desc, session_.writeRef());
 }
 
 ShaderManager * ShaderManager::get_singleton() {
@@ -51,7 +67,7 @@ Slang::ComPtr<slang::IModule> ShaderManager::load_module(const String &name, con
 	Slang::ComPtr<slang::IModule> module = Slang::ComPtr(session_->loadModule(name.c_str(), diagnostics.writeRef())); //, path.c_str(), *shader.writeRef(), nullptr));
 	if(diagnostics)
 	{
-		fprintf(stderr, "%s\n", (const char*) diagnostics->getBufferPointer());
+		(void)fprintf(stderr, "%s\n", (const char*) diagnostics->getBufferPointer());
 	}
 	return module;
 }

@@ -17,10 +17,14 @@
 #include "glfw/glfw3.h"
 #include "gpu/window.hpp"
 
+#define GFX_VK_SAFEMODE
+
 using detail::has_flag;
 using namespace gfx;
 
 gfx::DispatchExtender gfx::DispatchExtender::instance;
+
+VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
 namespace {
 	[[maybe_unused]] void apply_label(const char* name, const VkObjectType object_type, const uint64_t object_handle) {
@@ -118,11 +122,28 @@ namespace {
 
 #ifdef _DEBUG
 
+static PFN_vkGetDeviceFaultInfoEXT GET_DEVICE_FAULT_INFO_EXT = nullptr;
+
+namespace vulkan {
+	constexpr auto to_str(VkDeviceFaultAddressTypeKHR addr_type) -> const char* {
+		switch (addr_type) {
+			case VK_DEVICE_FAULT_ADDRESS_TYPE_READ_INVALID_EXT: return "READ_INVALID";
+			case VK_DEVICE_FAULT_ADDRESS_TYPE_WRITE_INVALID_EXT: return "WRITE_INVALID";
+			case VK_DEVICE_FAULT_ADDRESS_TYPE_EXECUTE_INVALID_EXT: return "EXECUTE_INVALID";
+			case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_INVALID_EXT: return "INSTRUCTION_POINTER_INVALID";
+			case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_FAULT_EXT: return "INSTRUCTION_POINTER_FAULT";
+			case VK_DEVICE_FAULT_ADDRESS_TYPE_INSTRUCTION_POINTER_UNKNOWN_EXT: return "INSTRUCTION_POINTER_UNKNOWN";
+			default:
+				return "<UNKNOWN>";
+		}
+	}
+}
+
 VkBool32 vulkan::vkDebugMessengerCallback(
 	const VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
 	const VkDebugUtilsMessageTypeFlagsEXT messageType, 
 	const VkDebugUtilsMessengerCallbackDataEXT *pCallbackData,
-	void *pUserData
+	void* pUserData
 ) {
 	std::string message;
 	bool interrupt = false;
@@ -150,18 +171,104 @@ VkBool32 vulkan::vkDebugMessengerCallback(
 	std::cout << message << '\n';
 	std::cerr << message << '\n';
 	
-	if (interrupt)
-		__debugbreak();
+	if (GET_DEVICE_FAULT_INFO_EXT == nullptr || !interrupt)
+		return false;
+	
+	VkGraphicsDriverBackend* vk = (VkGraphicsDriverBackend*)pUserData;
+	vk::Device dv = vk->get_device();
+	/*
+	VkDeviceFaultCountsEXT counts;
+	VkResult result = VK_SUCCESS;
+	//VkResult result = GET_DEVICE_FAULT_INFO_EXT(dv, &counts, nullptr);
+	if (result != VK_SUCCESS) {
+		std::cerr << "Failed to get any device fault info!\n";
+		return false;
+	}
+	
+	if (counts.addressInfoCount == 0) {
+		std::cerr << "No device fault info available!\n";
+		return false;
+	}
+	
+	Vector<VkDeviceFaultAddressInfoEXT> addr_info(counts.addressInfoCount);
+	Vector<VkDeviceFaultVendorInfoEXT> vendor_info(counts.vendorInfoCount);
+	Vector<u8> vendor_bin(counts.vendorBinarySize);
+	
+	VkDeviceFaultInfoEXT infos{
+		.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT,
+		.pAddressInfos = addr_info.data(),
+		.pVendorInfos = vendor_info.data(),
+		.pVendorBinaryData = vendor_bin.data()
+	};
+	
+	result = GET_DEVICE_FAULT_INFO_EXT(dv, &counts, &infos);
+	if (result != VK_SUCCESS) {
+		std::cerr << "Failed to get any device fault info!\n";
+		return false;
+	}
+	
+	for (const VkDeviceFaultAddressInfoEXT& addr : addr_info) {
+		std::cerr << "------ [ FAULT ADDRESS ] ------\n";
+		std::cerr << "Fault Address: " << std::hex << addr.reportedAddress << std::dec << '\n';
+		std::cerr << "Address Type: " << vulkan::to_str(addr.addressType) << '\n';
+	}
 
+	*/
 	return false;
 }
 #endif
+
+void vkCheckDeviceFaults() {
+	if (GET_DEVICE_FAULT_INFO_EXT == nullptr) {
+		return;
+	}
+	
+	VkGraphicsDriverBackend* vk = (VkGraphicsDriverBackend*)GraphicsSystem::get_driver();
+	vk::Device dv = vk->get_device();
+	
+	VkDeviceFaultCountsEXT counts{.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+	VkResult r = GET_DEVICE_FAULT_INFO_EXT(dv, &counts, nullptr);
+	if (r != VK_SUCCESS) {
+		std::cerr << "Failed to get any device fault info!\n";
+		return;
+	}
+	
+	if (counts.addressInfoCount == 0) {
+		std::cerr << "No device fault info available!\n";
+		return;
+	}
+	
+	Vector<VkDeviceFaultAddressInfoEXT> addr_info(counts.addressInfoCount);
+	Vector<VkDeviceFaultVendorInfoEXT> vendor_info(counts.vendorInfoCount);
+	Vector<u8> vendor_bin(counts.vendorBinarySize);
+	
+	VkDeviceFaultInfoEXT infos{
+		.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT,
+		.pAddressInfos = addr_info.data(),
+		.pVendorInfos = vendor_info.data(),
+		.pVendorBinaryData = vendor_bin.data()
+	};
+	
+	r = GET_DEVICE_FAULT_INFO_EXT(dv, &counts, &infos);
+	if (r != VK_SUCCESS) {
+		std::cerr << "Failed to get any device fault info!\n";
+		return;
+	}
+	
+	for (const VkDeviceFaultAddressInfoEXT& addr : addr_info) {
+		std::cerr << "------ [ FAULT ADDRESS ] ------\n";
+		std::cerr << "Fault Address: " << std::hex << addr.reportedAddress << std::dec << '\n';
+		std::cerr << "Address Type: " << vulkan::to_str(addr.addressType) << '\n';
+	}
+}
 
 void vkResultCheckInner(VkResult result, const char *file, const int line, const char *msg) {
 	char message[4096] = {};
 
 	[[maybe_unused]] int err = sprintf_s(message, 4096, "[%s:%d] Vulkan error: %s", file, line, msg);
-	vk::detail::resultCheck(static_cast<vk::Result>(result), message);
+	
+	
+	//vk::detail::resultCheck(static_cast<vk::Result>(result), message);
 }
 
 VkGraphicsDriverBackend::VkGraphicsDriverBackend() : debug_messenger_(nullptr), allocator_(nullptr), graphics_queue_family_index_(0),
@@ -176,6 +283,7 @@ VkGraphicsDriverBackend::~VkGraphicsDriverBackend() {
 bool VkGraphicsDriverBackend::initialize() {
 	
 	if (instance_ != VK_NULL_HANDLE) return true;
+	VULKAN_HPP_DEFAULT_DISPATCHER.init();
 	
 	create_instance();
 	request_adapter();
@@ -184,6 +292,25 @@ bool VkGraphicsDriverBackend::initialize() {
 	create_default_pools();
 	create_default_images();
 	create_default_sampler();
+	
+#ifdef _DEBUG
+	/*fault_polling_thread_ = std::jthread([this] {
+		while (device_ && instance_) {
+			auto r = device_.getFaultReportsKHR(100000);
+			if (!r.has_value()) continue;
+			Vector<vk::DeviceFaultInfoKHR> &infos = r.value;
+			for (const vk::DeviceFaultInfoKHR &info : infos) {
+				std::cerr << "------ [ DEVICE FAULT ] ------\n";
+				std::cerr << "Fault Address: " << std::hex << info.faultAddressInfo.addressPrecision << std::dec << '\n';
+				std::cerr << "Address Type: " << vulkan::to_str(static_cast<VkDeviceFaultAddressTypeKHR>(info.faultAddressInfo.addressType)) << '\n';
+				std::cerr << "Instruction Address Precision: " << info.instructionAddressInfo.addressPrecision << '\n'
+					<< "Instruction Address Type: " << vulkan::to_str(static_cast<VkDeviceFaultAddressTypeKHR>(info.instructionAddressInfo.addressType)) << '\n'
+					<< "Instruction Address: " << std::hex << info.instructionAddressInfo.reportedAddress << '\n';
+				std::cerr << "Vendor Info: " << info.vendorInfo << '\n';
+			}
+		}
+	});*/
+#endif
 
 	return true;
 }
@@ -351,8 +478,8 @@ RID VkGraphicsDriverBackend::create_buffer(const BufferDescriptor &desc) {
 		.setQueueFamilyIndices({});
 	
 	const vma::AllocationCreateInfo allocation_info = vma::AllocationCreateInfo()
-		.setFlags((vma::AllocationCreateFlags)vk::detail::convert(desc.allocation_hints.value_or(AllocationHint::eDedicated)))
-		.setUsage((vma::MemoryUsage)vk::detail::convert(desc.memory_usage.value_or(MemoryUsage::eAuto)))
+		.setFlags((vma::AllocationCreateFlags)vk::detail::convert(desc.allocation_hints))
+		.setUsage((vma::MemoryUsage)vk::detail::convert(desc.memory_usage))
 		.setPool(nullptr)
 		.setPUserData(nullptr)
 		.setPriority(0.0f);
@@ -426,6 +553,12 @@ GpuDeviceAddress VkGraphicsDriverBackend::get_buffer_virtual_address(const RID i
 void VkGraphicsDriverBackend::flush_buffer(const RID buffer_rid, const ivec2 range) {
 	const VmaAllocation allocation = get_buffer_allocation(buffer_rid);
 	vmaFlushAllocation(allocator_, allocation, range.x, range.y == -1 ? VK_WHOLE_SIZE : range.y);
+}
+
+size_t VkGraphicsDriverBackend::get_buffer_size(const RID rid) {
+	const vulkan::BufferStorage *storage = buffers_.get(rid);
+	if (!storage) return 0;
+	return allocator_.getAllocationInfo(storage->allocation).size;
 }
 
 RID VkGraphicsDriverBackend::create_image() {
@@ -712,21 +845,7 @@ RID VkGraphicsDriverBackend::create_image_view(const ImageViewDescriptor &desc) 
 		apply_label(this, desc.label.value(), image_view);
 #endif
 	
-	//const vk::ImageDescriptorInfoEXT image_descriptor_info = vk::ImageDescriptorInfoEXT()
-	//	.setPView(&image_view_create_info)
-	//	.setLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
-	//
-	//const vk::ResourceDescriptorInfoEXT resource_descriptor_info = vk::ResourceDescriptorInfoEXT()
-	//	.setType(vk::DescriptorType::eSampledImage)
-	//	.setData(vk::ResourceDescriptorDataEXT()
-	//		.setPImage(&image_descriptor_info)
-	//		.setPAddressRange());
-	//
-	//Vector resource_descriptor_infos{ resource_descriptor_info };
-	//
-	//device_.writeResourceDescriptorsEXT(resource_descriptor_infos, {}, gfx::dispatch());
-
-	const SlotPool<vulkan::ImageViewStorage>::Handle handle = image_views_.emplace(vulkan::ImageViewStorage{image_view, desc.image});
+	const SlotPool<vulkan::ImageViewStorage>::Handle handle = image_views_.emplace(vulkan::ImageViewStorage{image_view, desc.image, image_view_create_info});
 	storage.associated_views.push_back(handle);
 	return handle;
 }
@@ -829,6 +948,513 @@ vk::Sampler VkGraphicsDriverBackend::get_sampler(const RID id) const {
 	const vk::Sampler* sampler = samplers_.get(id);
 	if (sampler == nullptr) return VK_NULL_HANDLE;
 	return *sampler;
+}
+
+RID VkGraphicsDriverBackend::create_material() {
+	return materials_.emplace(
+		vulkan::CpuMaterialStorage{
+			.buffer = create_buffer({
+				.label = "Material Buffer",
+				.size = sizeof(uint2) * 4,
+				.usage = BufferUsage::eShaderDeviceAddress | BufferUsage::eStorage | BufferUsage::eUniform,
+				.memory_usage = MemoryUsage::eCpuToGpu,
+				.allocation_hints = AllocationHint::eMapped | AllocationHint::eHostSequentialWrite
+			})
+		}
+	);
+}
+
+void VkGraphicsDriverBackend::material_set_texture(const RID material, const char *name, const RID texture) {
+	vulkan::CpuMaterialStorage &material_storage = get_material_storage(material);
+	material_storage.textures[name] = texture;
+}
+
+void VkGraphicsDriverBackend::destroy_material(const RID material) {
+	vulkan::CpuMaterialStorage &material_storage = get_material_storage(material);
+	destroy_buffer(material_storage.buffer);
+	assert(materials_.erase(material));
+}
+
+const vulkan::CpuMaterialStorage & VkGraphicsDriverBackend::get_material_storage(const RID id) const {
+	return *materials_.get(id);
+}
+
+vulkan::CpuMaterialStorage & VkGraphicsDriverBackend::get_material_storage(const RID id) {
+	return *materials_.get(id);
+}
+
+RID VkGraphicsDriverBackend::create_mesh() {
+	return meshes_.emplace(vulkan::MeshStorage{
+		.buffer = InvalidRID,
+		.vertex_offset = 0,
+		.index_offset = 0,
+		.buffer_address = 0,
+		.mapped_address = nullptr
+	});
+}
+
+void VkGraphicsDriverBackend::mesh_set_vertex_data(const RID mesh, const gfx::Vertex *vertices, const std::size_t vertex_count) {
+	vulkan::MeshStorage &mesh_storage = get_mesh_storage(mesh);
+	if (mesh_storage.staging_data == nullptr)
+		mesh_storage.staging_data = std::make_unique<vulkan::MeshStorage::CpuStagingData>();
+	
+	mesh_storage.staging_data->vertices.resize(vertex_count);
+	std::memcpy(mesh_storage.staging_data->vertices.data(), vertices, vertex_count * sizeof(gfx::Vertex));
+}
+
+void VkGraphicsDriverBackend::mesh_set_vertex_data(RID mesh, const Vector<gfx::Vertex> &vertices) {
+	vulkan::MeshStorage &mesh_storage = get_mesh_storage(mesh);
+	if (mesh_storage.staging_data == nullptr)
+		mesh_storage.staging_data = std::make_unique<vulkan::MeshStorage::CpuStagingData>();
+	
+	mesh_storage.staging_data->vertices = vertices;
+}
+
+void VkGraphicsDriverBackend::mesh_set_index_data(const RID mesh, const u32 *indices, const std::size_t index_count) {
+	vulkan::MeshStorage &mesh_storage = get_mesh_storage(mesh);
+	if (mesh_storage.staging_data == nullptr)
+		mesh_storage.staging_data = std::make_unique<vulkan::MeshStorage::CpuStagingData>();
+	
+	mesh_storage.staging_data->indices.resize(index_count);
+	std::memcpy(mesh_storage.staging_data->indices.data(), indices, index_count * sizeof(u32));
+}
+
+void VkGraphicsDriverBackend::mesh_set_index_data(RID mesh, const Vector<gfx::Index> &indices) {
+	vulkan::MeshStorage &mesh_storage = get_mesh_storage(mesh);
+	if (mesh_storage.staging_data == nullptr)
+		mesh_storage.staging_data = std::make_unique<vulkan::MeshStorage::CpuStagingData>();
+	
+	mesh_storage.staging_data->indices = indices;
+}
+
+void VkGraphicsDriverBackend::mesh_set_material(const RID mesh, const RID material) {
+	vulkan::MeshStorage &mesh_storage = get_mesh_storage(mesh);
+	mesh_storage.material = material;
+}
+
+void VkGraphicsDriverBackend::mesh_push_updates(const RID mesh) {
+	if (!mesh.valid()) return;
+	vulkan::MeshStorage &mesh_storage = get_mesh_storage(mesh);
+#ifdef GFX_STRICT
+	assert(mesh_storage.staging_data != nullptr && "No staging data to push");
+#else
+	if (mesh_storage.staging_data == nullptr) {
+#	ifdef _DEBUG
+		std::cout << "[WARN] Mesh(" << mesh.upper << ":" << mesh.lower << ") has no staging data to push. Skipping update.\n";
+		__debugbreak();
+#	endif
+		return;
+	}
+#endif
+	
+	UniquePtr<vulkan::MeshStorage::CpuStagingData> staging_data = std::move(mesh_storage.staging_data);
+	
+	if (staging_data->vertices.empty()) {
+		// Copy existing data from Gpu back to Cpu
+		staging_data->vertices.resize(mesh_storage.vertex_count);
+		const u8* data = (u8*)mesh_storage.mapped_address + mesh_storage.vertex_offset;
+		std::memcpy(staging_data->vertices.data(), data, mesh_storage.vertex_count * sizeof(gfx::Vertex));
+	}
+	
+	if (staging_data->indices.empty()) {
+		// Copy existing data from Gpu back to Cpu
+		staging_data->indices.resize(mesh_storage.index_count);
+		const u8* data = (u8*)mesh_storage.mapped_address + mesh_storage.index_offset;
+		std::memcpy(staging_data->indices.data(), data, mesh_storage.index_count * sizeof(gfx::Index));
+	}
+	
+	const std::size_t vertex_offset = sizeof(vulkan::MeshStorage::GpuMeshStorage);
+	const std::size_t indices_offset = vertex_offset + sizeof(gfx::Vertex) * staging_data->vertices.size();
+	const std::size_t buffer_size = indices_offset + sizeof(gfx::Index) * staging_data->indices.size();
+	
+	destroy_buffer(mesh_storage.buffer);
+	mesh_storage.buffer = create_buffer({
+		.label = "Mesh Buffer",
+		.size = buffer_size,
+		.usage = BufferUsage::eShaderDeviceAddress | BufferUsage::eStorage | BufferUsage::eUniform | BufferUsage::eTransferDst,
+		.memory_usage = MemoryUsage::eAuto,
+		.allocation_hints = AllocationHint::eMapped | AllocationHint::eAllowTransferInstead | AllocationHint::eHostSequentialWrite
+	});
+	
+	mesh_storage.vertex_offset = vertex_offset;
+	mesh_storage.vertex_count = staging_data->vertices.size();
+	
+	mesh_storage.index_offset = indices_offset;
+	mesh_storage.index_count = staging_data->indices.size();
+	
+	mesh_storage.buffer_address = get_buffer_virtual_address(mesh_storage.buffer);
+	mesh_storage.mapped_address = (vulkan::MeshStorage::GpuMeshStorage*)get_mapped_data(mesh_storage.buffer);
+	
+	mesh_storage.mapped_address->vertices = mesh_storage.buffer_address + vertex_offset;
+	mesh_storage.mapped_address->indices = mesh_storage.buffer_address + indices_offset;
+	std::memcpy(((u8*)mesh_storage.mapped_address)+vertex_offset, staging_data->vertices.data(), staging_data->vertices.size() * sizeof(gfx::Vertex));
+	std::memcpy(((u8*)mesh_storage.mapped_address)+indices_offset, staging_data->indices.data(), staging_data->indices.size() * sizeof(gfx::Index));
+	
+	mesh_storage.mapped_address->material = get_buffer_virtual_address(get_material_storage(mesh_storage.material).buffer);
+	
+	mesh_storage.mapped_address->index_count = mesh_storage.index_count;
+	
+	mesh_storage.staging_data.reset();
+	staging_data.reset();
+}
+
+void VkGraphicsDriverBackend::destroy_mesh(const RID mesh_rid) {
+	const vulkan::MeshStorage &mesh_storage = get_mesh_storage(mesh_rid);
+	destroy_buffer(mesh_storage.buffer);
+	assert(meshes_.erase(mesh_rid));
+}
+
+const vulkan::MeshStorage & VkGraphicsDriverBackend::get_mesh_storage(const RID id) const {
+	return *meshes_.get(id);
+}
+
+vulkan::MeshStorage & VkGraphicsDriverBackend::get_mesh_storage(const RID id) {
+	return *meshes_.get(id);
+}
+
+RID VkGraphicsDriverBackend::create_mesh_array() {
+	return mesh_arrays_.emplace(vulkan::CpuMeshArrayStorage{
+		.meshes = {}
+	});
+}
+
+void VkGraphicsDriverBackend::mesh_array_push(const RID mesh_array, const RID mesh) {
+	mesh_arrays_.get(mesh_array)->meshes.push_back(mesh);
+}
+
+void VkGraphicsDriverBackend::mesh_array_pop(const RID mesh_array) {
+	mesh_arrays_.get(mesh_array)->meshes.pop_back();
+}
+
+void VkGraphicsDriverBackend::mesh_array_remove_at(const RID mesh_array, const u32 index) {
+	vulkan::CpuMeshArrayStorage* ma = mesh_arrays_.get(mesh_array);
+	ma->meshes.erase(ma->meshes.begin() + index);
+}
+
+void VkGraphicsDriverBackend::mesh_array_set(const RID mesh_array, const u32 index, const RID mesh) {
+	mesh_arrays_.get(mesh_array)->meshes[index] = mesh;
+}
+
+RID VkGraphicsDriverBackend::mesh_array_get(const RID mesh_array, const u32 index) {
+	return mesh_arrays_.get(mesh_array)->meshes[index];
+}
+
+u32 VkGraphicsDriverBackend::mesh_array_size(const RID mesh_array) {
+	return static_cast<u32>(mesh_arrays_.get(mesh_array)->meshes.size());
+}
+
+void VkGraphicsDriverBackend::update_mesh_array(const RID mesh_array) {
+	vulkan::CpuMeshArrayStorage &mesh_array_storage = get_mesh_array_storage(mesh_array);
+	
+	const std::size_t mesh_count = mesh_array_storage.meshes.size();
+	const std::size_t buffer_size = sizeof(u32) + mesh_count * sizeof(vk::DeviceAddress);
+
+	bool is_valid = mesh_array_storage.buffer.valid();
+	const bool is_big_enough = is_valid && get_buffer_size(mesh_array_storage.buffer) >= buffer_size;;
+	
+	if (!is_big_enough) {
+		destroy_buffer(mesh_array_storage.buffer);
+		mesh_array_storage.buffer = InvalidRID;
+		is_valid = false;
+	}
+	
+	if (!is_valid) {
+		mesh_array_storage.buffer = create_buffer({
+			.label = "Mesh Array Buffer",
+			.size = buffer_size,
+			.usage = BufferUsage::eShaderDeviceAddress | BufferUsage::eStorage | BufferUsage::eTransferDst,
+			.memory_usage = MemoryUsage::eAuto,
+			.allocation_hints = AllocationHint::eMapped | AllocationHint::eAllowTransferInstead | AllocationHint::eHostSequentialWrite
+		});
+	}
+	
+	vulkan::GpuMeshArrayStorage *gpu_buffer = (vulkan::GpuMeshArrayStorage*)get_mapped_data(mesh_array_storage.buffer);
+	gpu_buffer->mesh_count = static_cast<u32>(mesh_count);
+	for (std::size_t i = 0; i < mesh_count; ++i) {
+		const RID mesh_rid = mesh_array_storage.meshes[i];
+		const vulkan::MeshStorage &mesh_storage = get_mesh_storage(mesh_rid);
+		(&gpu_buffer->array_of_meshes)[i] = mesh_storage.buffer_address;
+	}
+}
+
+void VkGraphicsDriverBackend::destroy_mesh_array(const RID mesh_array_rid) {
+	vulkan::CpuMeshArrayStorage &mesh_array_storage = get_mesh_array_storage(mesh_array_rid);
+	destroy_buffer(mesh_array_storage.buffer);
+	assert(mesh_arrays_.erase(mesh_array_rid));
+}
+
+vulkan::CpuMeshArrayStorage & VkGraphicsDriverBackend::get_mesh_array_storage(const RID rid) {
+	return *mesh_arrays_.get(rid);
+}
+
+const vulkan::CpuMeshArrayStorage & VkGraphicsDriverBackend::get_mesh_array_storage(const RID rid) const {
+	return *mesh_arrays_.get(rid);
+}
+
+RID VkGraphicsDriverBackend::create_draw_batch() {
+	const RID buffer = create_buffer({
+		.label = "Draw Batch Buffer",
+		.size = sizeof(vulkan::GpuDrawBatchStorage),
+		.usage = BufferUsage::eStorage | BufferUsage::eTransferDst | BufferUsage::eIndirect | BufferUsage::eShaderDeviceAddress,
+		.memory_usage = MemoryUsage::eAuto,
+		.allocation_hints = AllocationHint::eMapped | AllocationHint::eAllowTransferInstead | AllocationHint::eHostSequentialWrite | AllocationHint::eDedicated
+	});
+	
+	const Size resource_heap_reserved_offset = aligned_size(this->descriptor_heap_info.sampled_image_size * 4096, this->descriptor_heap_info.image_alignment);
+	const Size resource_heap_reserved_size = aligned_size(this->descriptor_heap_info.min_resource_reserved_size, this->descriptor_heap_info.resource_heap_alignment);
+	const Size resource_heap_size = resource_heap_reserved_offset + resource_heap_reserved_size;
+	
+	const RID resource_heap_buffer = create_buffer({
+		.label = "Draw Batch Resource Buffer",
+		.size = resource_heap_size,
+		.usage = BufferUsage::eDescriptorHeap,
+		.memory_usage = MemoryUsage::eAuto,
+		.allocation_hints = AllocationHint::eMapped | AllocationHint::eAllowTransferInstead | AllocationHint::eHostSequentialWrite | AllocationHint::eDedicated
+	});
+	
+	const Size sampler_heap_reserved_offset = aligned_size(descriptor_heap_info.sampler_stride * 16, descriptor_heap_info.sampler_alignment);
+	const Size sampler_heap_reserved_size = aligned_size(descriptor_heap_info.min_sampler_reserved_size_with_embedded, descriptor_heap_info.sampler_heap_alignment);
+	const Size sampler_heap_size = sampler_heap_reserved_offset + sampler_heap_reserved_size;
+	
+	const RID sampler_heap_buffer = create_buffer({
+		.label = "Draw Batch Sampler Buffer",
+		.size = sampler_heap_size,
+		.usage = BufferUsage::eDescriptorHeap,
+		.memory_usage = MemoryUsage::eAuto,
+		.allocation_hints = AllocationHint::eMapped | AllocationHint::eAllowTransferInstead | AllocationHint::eHostSequentialWrite | AllocationHint::eDedicated
+	});
+	
+	u8* sampler_heap_mapped_data = (u8*)get_mapped_data(sampler_heap_buffer);
+	
+	vk::SamplerCreateInfo sampler_create_info = vk::SamplerCreateInfo()
+		.setMagFilter(vk::Filter::eLinear)
+		.setMinFilter(vk::Filter::eLinear)
+		.setMipmapMode(vk::SamplerMipmapMode::eLinear)
+		.setAddressModeU(vk::SamplerAddressMode::eRepeat)
+		.setAddressModeV(vk::SamplerAddressMode::eRepeat)
+		.setAddressModeW(vk::SamplerAddressMode::eRepeat)
+		.setMipLodBias(0.0f)
+		.setAnisotropyEnable(VK_FALSE)
+		.setMaxAnisotropy(1.0f)
+		.setCompareEnable(VK_FALSE)
+		.setCompareOp(vk::CompareOp::eAlways)
+		.setMinLod(0.0f)
+		.setMaxLod(1.0f);
+	
+	Vector<u8> host_sampler_heap(sampler_heap_reserved_size);
+	
+	vk::HostAddressRangeEXT sampler_write_address = vk::HostAddressRangeEXT()
+		.setAddress(host_sampler_heap.data())
+		.setSize(host_sampler_heap.size());
+	
+	device_.writeSamplerDescriptorsEXT({sampler_create_info}, {sampler_write_address});
+	std::memcpy(sampler_heap_mapped_data, host_sampler_heap.data(), host_sampler_heap.size());
+	
+	return draw_batches_.emplace(vulkan::CpuDrawBatchStorage{
+		.buffer = buffer,
+		.resource_heap = resource_heap_buffer,
+		.sampler_heap = sampler_heap_buffer,
+		.resource_heap_reserved_range_offset = resource_heap_reserved_offset,
+		.resource_heap_reserved_range_size = resource_heap_reserved_size,
+		.resource_heap_size = resource_heap_size,
+		.sampler_heap_reserved_range_offset = sampler_heap_reserved_offset,
+		.sampler_heap_reserved_range_size = sampler_heap_reserved_size,
+		.sampler_heap_size = sampler_heap_size,
+		.mapped_address = (vulkan::GpuDrawBatchStorage*)get_mapped_data(buffer)
+	});
+}
+
+RID VkGraphicsDriverBackend::draw_batch_create_item(RID draw_batch) {
+	vulkan::CpuDrawBatchStorage &batch_storage = get_draw_batch_storage(draw_batch);
+	return batch_storage.items.emplace();
+}
+
+void VkGraphicsDriverBackend::draw_batch_item_set_mesh_array(RID draw_batch, RID item, RID mesh_array) {
+	vulkan::CpuDrawBatchStorage &batch_storage = get_draw_batch_storage(draw_batch);
+	batch_storage.items[item].mesh_array = mesh_array;
+}
+
+void VkGraphicsDriverBackend::draw_batch_item_set_model(RID draw_batch, RID item, const float4x4 &model) {
+	vulkan::CpuDrawBatchStorage &batch_storage = get_draw_batch_storage(draw_batch);
+	batch_storage.items[item].model = model;
+}
+
+void VkGraphicsDriverBackend::draw_batch_item_set_normal(RID draw_batch, RID item, const float3x4 &normal) {
+	vulkan::CpuDrawBatchStorage &batch_storage = get_draw_batch_storage(draw_batch);
+	batch_storage.items[item].normal = normal;
+}
+
+void VkGraphicsDriverBackend::draw_batch_remove_item(RID draw_batch, RID item) {
+	vulkan::CpuDrawBatchStorage &batch_storage = get_draw_batch_storage(draw_batch);
+	assert(batch_storage.items.erase(item));
+}
+
+void VkGraphicsDriverBackend::update_draw_batch(const RID draw_batch) {
+	vulkan::CpuDrawBatchStorage &batch_storage = get_draw_batch_storage(draw_batch);
+	vulkan::GpuDrawBatchStorage *gpu_buffer = batch_storage.mapped_address;
+	
+	Vector<vk::ImageDescriptorInfoEXT> image_descriptor_infos;
+	image_descriptor_infos.reserve(4096);
+	
+	Vector<vk::ResourceDescriptorInfoEXT> resource_descriptor_infos;
+	resource_descriptor_infos.reserve(4096);
+	
+	Vector<u8> descriptor_blobs(aligned_size(descriptor_heap_info.sampled_image_size * 4096, descriptor_heap_info.image_alignment));
+	
+	Vector<vk::HostAddressRangeEXT> descriptor_write_addresses;
+	descriptor_write_addresses.reserve(4096);
+	
+	std::size_t drawID = 0;
+	std::size_t batchID = 0;
+	u32 textureID = 0;
+	gpu_buffer->command_count = 0;
+	
+	for (const Slot<vulkan::CpuDrawBatchItem> &item : batch_storage.items.get_slots()) {
+		const RID mesh_array_rid = item.value.mesh_array;
+		
+		if (!mesh_array_rid.valid()) {
+			std::cerr << "[WARN] Draw batch item " << std::hex << (uintptr_t)&item << " has invalid mesh array RID " << drawID << ":" << batchID << ". Skipping.\n";
+			continue;
+		}
+		
+		vulkan::CpuMeshArrayStorage *mesh_array_storage_ptr = mesh_arrays_.get(mesh_array_rid);
+		if (mesh_array_storage_ptr == nullptr) {
+			std::cerr << "[WARN] Draw batch item " << std::hex << (uintptr_t)&item << " has invalid mesh array RID " << drawID << ":" << batchID << ". Skipping.\n";
+			continue;
+		}
+		
+		vulkan::CpuMeshArrayStorage &mesh_array_storage = *mesh_array_storage_ptr;
+		
+		gpu_buffer->items[batchID] = vulkan::GpuDrawBatchItem{
+			.model = item.value.model,
+			.normal = item.value.normal,
+			.padding = float2(0.0f, 0.0f),
+			.mesh_array = get_buffer_virtual_address(mesh_array_storage.buffer)
+		};
+		
+		u32 mesh_index = 0;
+		for (const RID &meshID : mesh_array_storage.meshes) {
+			const vulkan::MeshStorage &mesh_storage = get_mesh_storage(meshID);
+			gpu_buffer->indirect_commands[drawID] = VkDrawIndirectCommand{
+				.vertexCount = static_cast<u32>(mesh_storage.index_count),
+				.instanceCount = 1,
+				.firstVertex = 0,
+				.firstInstance = 0
+			};
+			gpu_buffer->draw_id_to_item_and_mesh_array[drawID] = uint2(static_cast<u32>(batchID), mesh_index);
+			
+			vulkan::CpuMaterialStorage &material = get_material_storage(mesh_storage.material);
+			uint2* material_data = (uint2*)get_mapped_data(material.buffer);
+			
+			for (const auto &texture : material.textures) {
+				const RID texture_rid = texture.second;
+				if (!texture_rid.valid()) {
+					//std::cerr << "[WARN] Material for mesh " << std::hex << (uintptr_t)&mesh_storage << " has invalid texture RID " << texture_rid.upper << ":" << texture_rid.lower << ". Skipping.\n";
+					continue;
+				}
+				
+				vulkan::ImageStorage &image_storage = get_image_storage(texture_rid);
+				vulkan::ImageViewStorage &image_view_storage = get_image_view_storage(image_storage.associated_views[0]);
+				
+				image_descriptor_infos.push_back(vk::ImageDescriptorInfoEXT()
+					.setPView(&image_view_storage.create_info)
+					.setLayout(vk::ImageLayout::eShaderReadOnlyOptimal));
+				
+				resource_descriptor_infos.push_back(vk::ResourceDescriptorInfoEXT()
+					.setType(vk::DescriptorType::eSampledImage)
+					.setData(vk::ResourceDescriptorDataEXT()
+						.setPImage(&image_descriptor_infos[textureID])));
+				
+				descriptor_write_addresses.push_back(vk::HostAddressRangeEXT()
+					.setAddress(descriptor_blobs.data() + textureID * descriptor_heap_info.combined_image_sampler_size)
+					.setSize(descriptor_heap_info.sampled_image_size));
+				
+				material.bindings[texture.first] = textureID;
+				*material_data = uint2(textureID, 0u);
+				++material_data;
+				
+				++textureID;
+			}
+			++drawID;
+			++mesh_index;
+		}
+		++batchID;
+	}
+	
+	std::cout << "[INFO] Updating draw batch " << std::hex << (uintptr_t)&batch_storage << " with " << drawID << " draw commands and " << textureID << " textures.\n";
+	
+	device_.writeResourceDescriptorsEXT(resource_descriptor_infos, descriptor_write_addresses);
+	
+	u8* resource_heap_mapped = (u8*)get_mapped_data(batch_storage.resource_heap);
+	std::memcpy(resource_heap_mapped, descriptor_blobs.data(), textureID * descriptor_heap_info.combined_image_sampler_size);
+	
+	gpu_buffer->command_count = static_cast<u32>(drawID);
+}
+
+void VkGraphicsDriverBackend::draw_batch(const RID command, const RID draw_batch) {
+	const vulkan::CommandBufferStorage &command_storage = get_command_buffer_storage(command);
+	const vulkan::CpuDrawBatchStorage &batch_storage = get_draw_batch_storage(draw_batch);
+
+	const vk::CommandBuffer cmd = command_storage.command_buffer;
+	const vk::Buffer buffer = get_buffer(batch_storage.buffer);
+	
+#ifdef GFX_VK_SAFEMODE
+	//update_draw_batch(draw_batch);
+#endif
+
+	const vk::BindHeapInfoEXT bind_resource_heap_info = vk::BindHeapInfoEXT()
+		.setReservedRangeOffset(batch_storage.resource_heap_reserved_range_offset)
+		.setReservedRangeSize(batch_storage.resource_heap_reserved_range_size)
+		.setHeapRange(vk::DeviceAddressRangeEXT()
+			.setAddress(get_buffer_virtual_address(batch_storage.resource_heap))
+			.setSize(batch_storage.resource_heap_size));
+	
+	cmd.bindResourceHeapEXT(bind_resource_heap_info);
+	
+	const vk::BindHeapInfoEXT bind_sampler_heap_info = vk::BindHeapInfoEXT()
+		.setReservedRangeOffset(batch_storage.sampler_heap_reserved_range_offset)
+		.setReservedRangeSize(batch_storage.sampler_heap_reserved_range_size)
+		.setHeapRange(vk::DeviceAddressRangeEXT()
+			.setAddress(get_buffer_virtual_address(batch_storage.sampler_heap))
+			.setSize(batch_storage.sampler_heap_size));
+	
+	cmd.bindSamplerHeapEXT(bind_sampler_heap_info);
+	
+	const vk::DeviceAddress addr[] = {
+		get_buffer_virtual_address(batch_storage.buffer)
+	};
+	
+	vk::HostAddressRangeConstEXT host_addr = vk::HostAddressRangeConstEXT()
+		.setAddress(addr)
+		.setSize(sizeof(vk::DeviceAddress));
+	
+	vk::PushDataInfoEXT push_data_info = vk::PushDataInfoEXT()
+		.setData(host_addr)	
+		.setOffset(0);
+	
+	cmd.pushDataEXT(push_data_info);
+	
+	cmd.drawIndirectCount(
+		buffer, offsetof(vulkan::GpuDrawBatchStorage, indirect_commands), 
+		buffer, offsetof(vulkan::GpuDrawBatchStorage, command_count), 
+		static_cast<u32>(vulkan::draw_batch_capacity * 16), sizeof(VkDrawIndirectCommand)
+	);
+}
+
+void VkGraphicsDriverBackend::destroy_draw_batch(RID draw_batch_rid) {
+	const vulkan::CpuDrawBatchStorage& batch_storage = get_draw_batch_storage(draw_batch_rid);
+	destroy_buffer(batch_storage.buffer);
+	destroy_buffer(batch_storage.resource_heap);
+	destroy_buffer(batch_storage.sampler_heap);
+	assert(draw_batches_.erase(draw_batch_rid));
+}
+
+vulkan::CpuDrawBatchStorage & VkGraphicsDriverBackend::get_draw_batch_storage(const RID id) {
+	return *draw_batches_.get(id);
+}
+
+const vulkan::CpuDrawBatchStorage & VkGraphicsDriverBackend::get_draw_batch_storage(const RID id) const {
+	return *draw_batches_.get(id);
 }
 
 RID VkGraphicsDriverBackend::create_bind_group_layout(const BindGroupLayoutDescriptor &bind_group_layout_descriptor) {
@@ -1278,6 +1904,12 @@ vulkan::DescriptorSetStorage & VkGraphicsDriverBackend::get_bind_group_storage(c
 	return *storage;
 }
 
+void VkGraphicsDriverBackend::write_resource_descriptors(
+	const Vector<vk::ResourceDescriptorInfoEXT> &infos,
+	const Vector<vk::HostAddressRangeEXT> &host_address_ranges) const {
+	device_.writeResourceDescriptorsEXT(infos, host_address_ranges);
+}
+
 RID VkGraphicsDriverBackend::create_shader(const SpirvDescriptor &spirv_descriptor) {
 	const VkShaderModuleCreateInfo shader_module_create_info = VkShaderModuleCreateInfo{
 		.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -1537,7 +2169,7 @@ RID VkGraphicsDriverBackend::get_active_image_view(const RID surface_rid) {
 
 void VkGraphicsDriverBackend::update_surface_configuration(const RID surface_rid, const SurfaceDescriptor &desc) {
 	
-	device_.waitIdle();
+	/*device_.waitIdle();*/
 	
 	vulkan::SurfaceStorage& storage = get_surface_storage(surface_rid);
 	vk::SurfaceKHR surface_khr = storage.surface;
@@ -1763,15 +2395,13 @@ void VkGraphicsDriverBackend::pipeline_setup_stages(const GraphicsPipelineDescri
 			.setPName(stage_desc.entry_point.c_str()));
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_vertex_input(const GraphicsPipelineDescriptor &desc, vk::PipelineVertexInputStateCreateInfo &vertex_input_info) {
-	Vector<vk::VertexInputBindingDescription> binding_descriptions; // (desc.vertex_input.bindings.size());
+static void pipeline_setup_vertex_input(const GraphicsPipelineDescriptor &desc, vk::PipelineVertexInputStateCreateInfo &vertex_input_info, Vector<vk::VertexInputBindingDescription> &binding_descriptions, Vector<vk::VertexInputAttributeDescription> &attribute_descriptions) {
 	for (const VertexInputBindingDescriptor &binding_desc : desc.vertex_input.bindings)
 		binding_descriptions.push_back(vk::VertexInputBindingDescription()
 			.setBinding(binding_desc.binding)
 			.setStride(binding_desc.stride)
 			.setInputRate(vk::detail::convert_hpp(binding_desc.input_rate)));
 
-	Vector<vk::VertexInputAttributeDescription> attribute_descriptions; // (desc.vertex_input.attributes.size());
 	for (const VertexInputAttributeDescriptor &attribute_desc : desc.vertex_input.attributes)
 		attribute_descriptions.push_back(vk::VertexInputAttributeDescription()
 			.setLocation(attribute_desc.location)
@@ -1784,14 +2414,16 @@ void VkGraphicsDriverBackend::pipeline_setup_vertex_input(const GraphicsPipeline
 		.setVertexAttributeDescriptions(attribute_descriptions);
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_input_assembly(const GraphicsPipelineDescriptor &desc, vk::PipelineInputAssemblyStateCreateInfo &input_assembly_info) {
+static void pipeline_setup_input_assembly(const GraphicsPipelineDescriptor &desc, vk::PipelineInputAssemblyStateCreateInfo &input_assembly_info) {
 	input_assembly_info
 		.setTopology(vk::detail::convert_hpp(desc.input_assembly.primitive_topology))
 		.setPrimitiveRestartEnable(desc.input_assembly.primitive_restart_enable ? VK_TRUE : VK_FALSE);
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_viewport_scissor(const GraphicsPipelineDescriptor &desc, vk::PipelineViewportStateCreateInfo &viewport_state_info) {
-	Vector<vk::Viewport> viewports(desc.viewport.viewports.size());
+static void pipeline_setup_viewport_scissor(const GraphicsPipelineDescriptor &desc, vk::PipelineViewportStateCreateInfo &viewport_state_info, Vector<vk::Viewport> &viewports, Vector<vk::Rect2D> &scissors) {
+	viewports.resize(desc.viewport.viewports.size());
+	scissors.resize(desc.viewport.scissors.size());
+	
 	for (std::size_t i = 0; i < desc.viewport.viewports.size(); ++i) {
 		const Viewport viewport_desc = desc.viewport.viewports[i];
 		viewports[i] = vk::Viewport()
@@ -1803,7 +2435,6 @@ void VkGraphicsDriverBackend::pipeline_setup_viewport_scissor(const GraphicsPipe
 			.setMaxDepth(viewport_desc.max_depth);
 	}
 	
-	Vector<vk::Rect2D> scissors(desc.viewport.scissors.size());
 	for (std::size_t i = 0; i < desc.viewport.scissors.size(); ++i) {
 		const Rect2D scissor_desc = desc.viewport.scissors[i];
 		scissors[i] = vk::Rect2D()
@@ -1820,7 +2451,7 @@ void VkGraphicsDriverBackend::pipeline_setup_viewport_scissor(const GraphicsPipe
 		.setScissors(scissors);
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_rasterization(const GraphicsPipelineDescriptor &desc, vk::PipelineRasterizationStateCreateInfo &rasterization_info) {
+static void pipeline_setup_rasterization(const GraphicsPipelineDescriptor &desc, vk::PipelineRasterizationStateCreateInfo &rasterization_info) {
 	rasterization_info
 		.setDepthClampEnable(desc.rasterization.depth_clamp_enable ? VK_TRUE : VK_FALSE)
 		.setRasterizerDiscardEnable(desc.rasterization.rasterizer_discard_enable ? VK_TRUE : VK_FALSE)
@@ -1834,7 +2465,7 @@ void VkGraphicsDriverBackend::pipeline_setup_rasterization(const GraphicsPipelin
 		.setLineWidth(desc.rasterization.line_width);
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_multisample(const GraphicsPipelineDescriptor &desc, vk::PipelineMultisampleStateCreateInfo &multisampling_info) {
+static void pipeline_setup_multisample(const GraphicsPipelineDescriptor &desc, vk::PipelineMultisampleStateCreateInfo &multisampling_info) {
 	multisampling_info
 		.setRasterizationSamples(vk::detail::convert_hpp(desc.multisample.rasterization_samples))
 		.setSampleShadingEnable(desc.multisample.sample_shading_enable ? VK_TRUE : VK_FALSE)
@@ -1844,7 +2475,7 @@ void VkGraphicsDriverBackend::pipeline_setup_multisample(const GraphicsPipelineD
 		.setAlphaToOneEnable(VK_FALSE);     //< Not implemented
 }
 
-vk::StencilOpState VkGraphicsDriverBackend::pipeline_setup_stencil_op_state(const gfx::StencilOpDescriptor &stencil_op_desc) {
+static vk::StencilOpState pipeline_setup_stencil_op_state(const gfx::StencilOpDescriptor &stencil_op_desc) {
 	return vk::StencilOpState()
 		.setFailOp(vk::detail::convert_hpp(stencil_op_desc.fail_op))
 		.setPassOp(vk::detail::convert_hpp(stencil_op_desc.pass_op))
@@ -1855,8 +2486,8 @@ vk::StencilOpState VkGraphicsDriverBackend::pipeline_setup_stencil_op_state(cons
 		.setReference(stencil_op_desc.reference);
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_depth_stencil(const GraphicsPipelineDescriptor &desc, vk::PipelineDepthStencilStateCreateInfo &depth_stencil_info) {
-	auto depth_stencil_state_create_info = vk::PipelineDepthStencilStateCreateInfo()
+static void pipeline_setup_depth_stencil(const GraphicsPipelineDescriptor &desc, vk::PipelineDepthStencilStateCreateInfo &depth_stencil_info) {
+	depth_stencil_info = vk::PipelineDepthStencilStateCreateInfo()
 		.setDepthTestEnable(desc.depth_stencil.depth_test ? VK_TRUE : VK_FALSE)
 		.setDepthWriteEnable(desc.depth_stencil.depth_write ? VK_TRUE : VK_FALSE)
 		.setDepthCompareOp(vk::detail::convert_hpp(desc.depth_stencil.depth_compare_op))
@@ -1868,11 +2499,11 @@ void VkGraphicsDriverBackend::pipeline_setup_depth_stencil(const GraphicsPipelin
 		.setMaxDepthBounds(desc.depth_stencil.max_depth_bounds);
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_color_blend(
+static void pipeline_setup_color_blend(
 	const GraphicsPipelineDescriptor &desc, 
-	vk::PipelineColorBlendStateCreateInfo &color_blend_info
+	vk::PipelineColorBlendStateCreateInfo &color_blend_info,
+	Vector<vk::PipelineColorBlendAttachmentState> &color_blend_attachments
 ) {
-	Vector<vk::PipelineColorBlendAttachmentState> color_blend_attachments;
 	color_blend_attachments.push_back(vk::PipelineColorBlendAttachmentState()
 		.setBlendEnable(false)
 		.setSrcColorBlendFactor(vk::detail::convert_hpp(desc.blend.src_color_blend_factor))
@@ -1887,8 +2518,7 @@ void VkGraphicsDriverBackend::pipeline_setup_color_blend(
 	   .setAttachments({color_blend_attachments});
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_dynamic_states(const GraphicsPipelineDescriptor &desc, vk::PipelineDynamicStateCreateInfo &dynamic_state_info) {
-	Vector<vk::DynamicState> dynamic_states;
+static void pipeline_setup_dynamic_states(const GraphicsPipelineDescriptor &desc, vk::PipelineDynamicStateCreateInfo &dynamic_state_info, Vector<vk::DynamicState> &dynamic_states) {
 	for (const DynamicState &state : desc.dynamic_states)
 		dynamic_states.push_back(vk::detail::convert_hpp(state));
 
@@ -1896,11 +2526,14 @@ void VkGraphicsDriverBackend::pipeline_setup_dynamic_states(const GraphicsPipeli
 	   .setDynamicStates(dynamic_states);
 }
 
-void VkGraphicsDriverBackend::pipeline_setup_rendering_info(const GraphicsPipelineDescriptor &desc, vk::PipelineRenderingCreateInfo &rendering_info) {
-	Vector<vk::Format> color_attachment_formats;
-	for (const auto& color_format : desc.rendering.color_formats)
+static void pipeline_setup_rendering_info(VkGraphicsDriverBackend* vk, const GraphicsPipelineDescriptor &desc, vk::PipelineRenderingCreateInfo &rendering_info, Vector<vk::Format> &color_attachment_formats) {
+	
+	for (gfx::Format color_format : desc.rendering.color_formats) {
+		if (color_format == gfx::Format::eWindow) {
+			color_format = vk->get_surface_storage(RID(0, 1)).color_format; // 0-1 is the first entry.
+		}
 		color_attachment_formats.push_back(vk::detail::convert_hpp(color_format));
-
+	}
 	const vk::Format depth_attachment_format = vk::detail::convert_hpp(desc.rendering.depth_format.value_or(gfx::Format::eUndefined));
 	const vk::Format stencil_attachment_format = vk::detail::convert_hpp(desc.rendering.stencil_format.value_or(gfx::Format::eUndefined));
 	
@@ -1926,16 +2559,24 @@ RID VkGraphicsDriverBackend::create_pipeline(const GraphicsPipelineDescriptor &d
 	vk::PipelineDynamicStateCreateInfo dynamic_state;
 	vk::PipelineRenderingCreateInfo rendering_info;
 	
+	Vector<vk::VertexInputBindingDescription> binding_descriptions;
+	Vector<vk::VertexInputAttributeDescription> attribute_descriptions;
+	Vector<vk::Viewport> viewports;
+	Vector<vk::Rect2D> scissors;
+	Vector<vk::PipelineColorBlendAttachmentState> color_blend_attachments;
+	Vector<vk::DynamicState> dynamic_states;
+	Vector<vk::Format> color_attachment_formats;
+	
 	pipeline_setup_stages(desc, stages);
-	pipeline_setup_vertex_input(desc, vertex_input);
+	pipeline_setup_vertex_input(desc, vertex_input, binding_descriptions, attribute_descriptions);
 	pipeline_setup_input_assembly(desc, input_assembly);
-	pipeline_setup_viewport_scissor(desc, viewport_state);
+	pipeline_setup_viewport_scissor(desc, viewport_state, viewports, scissors);
 	pipeline_setup_rasterization(desc, rasterization);
 	pipeline_setup_multisample(desc, multisample);
 	pipeline_setup_depth_stencil(desc, depth_stencil);
-	pipeline_setup_color_blend(desc, color_blend);
-	pipeline_setup_dynamic_states(desc, dynamic_state);
-	pipeline_setup_rendering_info(desc, rendering_info);
+	pipeline_setup_color_blend(desc, color_blend, color_blend_attachments);
+	pipeline_setup_dynamic_states(desc, dynamic_state, dynamic_states);
+	pipeline_setup_rendering_info(this, desc, rendering_info, color_attachment_formats);
 	
 	vk::PipelineCreateFlags2CreateInfo pipeline_create_flags_2 = vk::PipelineCreateFlags2CreateInfo()
 		.setPNext(&rendering_info)
@@ -2008,13 +2649,19 @@ vk::Pipeline VkGraphicsDriverBackend::get_pipeline(const RID id) const {
 }
 
 RID VkGraphicsDriverBackend::begin(const RID surface_rid) {
+	
+#ifdef GFX_VK_SAFEMODE
+	/*device_.waitIdle();*/
+	//vk::detail::resultCheck(static_cast<vk::Result>(vkQueueWaitIdle(graphics_queue_[current_graphics_queue])), "[SAFE-MODE] Error encountered when waiting for Queue to return to idle state!");
+#endif
+	
 	using namespace vk::detail;
 	vulkan::SurfaceStorage& surface_storage = get_surface_storage(surface_rid);
 	const vk::CommandBuffer command = get_command_buffer(surface_storage.graphics_command_buffers[surface_storage.frame_index]);
 	const vk::Fence fence = get_fence(surface_storage.graphics_fences[surface_storage.frame_index]);
 	const vk::SwapchainKHR swapchain = surface_storage.swapchain;
 
-	switch (vk::Result result = device_.waitForFences(fence, VK_TRUE, UINT64_MAX)) {
+	switch (vk::Result result = device_.waitForFences(fence, true, std::numeric_limits<u64>::max())) {
 	case vk::Result::eSuccess:
 		break;
 	case vk::Result::eErrorDeviceLost:
@@ -2170,19 +2817,19 @@ void VkGraphicsDriverBackend::begin_rendering(const RID command_rid, const Rende
 			                  .setDepthStencil(clear_depth_stencil_value));
 		
 		transitions.push_back(vk::ImageMemoryBarrier2()
-		                     .setSrcStageMask(vk::detail::convert_hpp(depth_image_storage.stage))
-		                     .setSrcAccessMask(vk::detail::convert_hpp(depth_image_storage.access))
-		                     .setDstStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests)
-		                     .setDstAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
-		                     .setOldLayout(vk::ImageLayout::eUndefined) // don't care //vk::detail::convert_hpp(depth_image_storage.layout))
-		                     .setNewLayout(depth_image_layout)
-		                     .setImage(depth_image_storage.image)
-		                     .setSubresourceRange(vk::ImageSubresourceRange()
-		                                         .setAspectMask(vk::detail::convert_hpp(format_to_aspect(depth_image_storage.format)))
-		                                         .setBaseMipLevel(0)
-		                                         .setLevelCount(std::max(depth_image_storage.level_count, 1u))
-		                                         .setBaseArrayLayer(0)
-		                                         .setLayerCount(std::max(depth_image_storage.layer_count, 1u))));
+		    .setSrcStageMask(vk::detail::convert_hpp(depth_image_storage.stage))
+		    .setSrcAccessMask(vk::detail::convert_hpp(depth_image_storage.access))
+		    .setDstStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests)
+		    .setDstAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
+		    .setOldLayout(vk::ImageLayout::eUndefined) // don't care //vk::detail::convert_hpp(depth_image_storage.layout))
+		    .setNewLayout(depth_image_layout)
+		    .setImage(depth_image_storage.image)
+		    .setSubresourceRange(vk::ImageSubresourceRange()
+				.setAspectMask(vk::detail::convert_hpp(format_to_aspect(depth_image_storage.format)))
+				.setBaseMipLevel(0)
+				.setLevelCount(std::max(depth_image_storage.level_count, 1u))
+				.setBaseArrayLayer(0)
+				.setLayerCount(std::max(depth_image_storage.layer_count, 1u))));
 		
 		depth_image_storage.layout = depth_attachment_descriptor.layout.value_or(ImageLayout::eDepthStencilAttachment);
 		depth_image_storage.access = Access::eDepthStencilAttachmentWrite;
@@ -2405,38 +3052,31 @@ void VkGraphicsDriverBackend::submit(const RID command_rid) {
 
 void VkGraphicsDriverBackend::present(const RID surface_rid) {
 	vulkan::SurfaceStorage& surface_storage = get_surface_storage(surface_rid);
-	const VkSemaphore render_finished_semaphore = get_semaphore(surface_storage.render_finished_semaphores[surface_storage.image_index]);
-	
-	VkSwapchainKHR swapchain = surface_storage.swapchain;
+	const vk::Semaphore render_finished_semaphore = get_semaphore(surface_storage.render_finished_semaphores[surface_storage.image_index]);
+	vk::SwapchainKHR swapchain = surface_storage.swapchain;
 
-	const VkPresentInfoKHR present_info = {
-		.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
-		.waitSemaphoreCount = 1,
-		.pWaitSemaphores = &render_finished_semaphore,
-		.swapchainCount = 1,
-		.pSwapchains = &swapchain,
-		.pImageIndices = &surface_storage.image_index
-	};
-	
-	VkResult result = vkQueuePresentKHR(graphics_queue_[current_graphics_queue], &present_info);
-	
-	switch (result) {
-	case VK_ERROR_OUT_OF_DATE_KHR:
-	case VK_SUBOPTIMAL_KHR:
+	const vk::PresentInfoKHR present_info = vk::PresentInfoKHR()
+		.setWaitSemaphores({render_finished_semaphore})
+		.setSwapchains({swapchain})
+		.setImageIndices({surface_storage.image_index});
+
+	switch (vk::Result result = graphics_queue_[current_graphics_queue].presentKHR(present_info)) {
+	case vk::Result::eErrorOutOfDateKHR:
+	case vk::Result::eSuboptimalKHR:
 		update_surface_configuration(surface_rid, SurfaceDescriptor{
-			                             .label = "i have been recreated and i have forgotten my own name.",
-			                             .size = surface_storage.window->get_size(),
-			                             .minimum_images = frames_in_flight,
-			                             .format = surface_storage.color_format,
-			                             .usage = ImageUsage::eColorAttachment,
-			                             .present_method = PresentMethod::eMailbox,
-			                             .color_space = ColorSpace::eSrgbNonLinear
-		                             });
+			.label = "i have been recreated and i have forgotten my own name.",
+			.size = surface_storage.window->get_size(),
+			.minimum_images = frames_in_flight,
+			.format = surface_storage.color_format,
+			.usage = ImageUsage::eColorAttachment,
+			.present_method = PresentMethod::eMailbox,
+			.color_space = ColorSpace::eSrgbNonLinear
+		});
 		break;
-	case VK_SUCCESS:
+	case vk::Result::eSuccess:
 		break;
 	default:
-		vkCheck(result, "Failed to present swapchain image");
+		vkCheck(static_cast<VkResult>(result), "Failed to present swapchain image");
 		break;
 	}
 	
@@ -2469,7 +3109,7 @@ void VkGraphicsDriverBackend::bind_shader(const RID command_rid, const Vector<RI
 	Vector<VkShaderEXT> shader_objects;
 	Vector<VkShaderStageFlagBits> shader_flags;
 	
-	for (size_t i = 0; i < shader_rids.size(); ++i) {
+	for (std::size_t i = 0; i < shader_rids.size(); ++i) {
 		const RID shader_rid = shader_rids[i];
 		const ShaderStage stage = stages[i];
 		const VkShaderEXT shader_object = get_shader(shader_rid);
@@ -2598,7 +3238,11 @@ void VkGraphicsDriverBackend::push_data(const RID command_rid, const void *data,
 		.setData(host_address_range)
 		.setOffset(data_offset);
 	
-	cb.pushDataEXT(push_data_info, gfx::dispatch());
+	cb.pushDataEXT(push_data_info);
+}
+
+void VkGraphicsDriverBackend::bind_resource_heap(const RID command_rid, const RID buffer_rid) {
+	
 }
 
 void VkGraphicsDriverBackend::bind_index_buffer(const RID command_rid, const IndexBufferDescriptor &desc) {
@@ -2784,11 +3428,12 @@ void VkGraphicsDriverBackend::create_instance() {
 #ifdef _DEBUG
 	extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
-	Vector enables = {
-		VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT,
+	Vector<VkValidationFeatureEnableEXT> enables = {
+		/*VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT,
 		VK_VALIDATION_FEATURE_ENABLE_DEBUG_PRINTF_EXT,
 		VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT,
-		VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
+		VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT,
+		VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT*/
 	};
 	
 	VkValidationFeaturesEXT validationFeaturesExt {
@@ -2833,6 +3478,7 @@ void VkGraphicsDriverBackend::create_instance() {
 	helix_print("Vulkan: The instance extensions in use are {} ({})", extension_list.c_str(), extension_count);
 	
 	instance_ = vk::createInstance(instanceCreateInfo);
+	VULKAN_HPP_DEFAULT_DISPATCHER.init(instance_);
 
 	load_instance_extension_functions();
 	
@@ -2846,11 +3492,12 @@ void VkGraphicsDriverBackend::create_instance() {
 		.flags = 0,
 		.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT |
 		                   VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
-		                   VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | 
+		                   VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
 		                   VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT,
 		.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
-		               VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
-		               VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
+		                VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+		               	VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT |
+		               	VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
 		.pfnUserCallback = vulkan::vkDebugMessengerCallback,
 		.pUserData = this
 	};
@@ -2870,6 +3517,9 @@ void VkGraphicsDriverBackend::query_adapter_limits() {
 	descriptor_heap_info.max_resource_size	= descriptor_heap_properties.maxResourceHeapSize;
 	descriptor_heap_info.max_push_data_size = descriptor_heap_properties.maxPushDataSize;
 	
+	descriptor_heap_info.resource_heap_alignment	= 	descriptor_heap_properties.resourceHeapAlignment;
+	descriptor_heap_info.sampler_heap_alignment		= 	descriptor_heap_properties.samplerHeapAlignment;
+	
 	descriptor_heap_info.min_resource_reserved_size					= 	descriptor_heap_properties.minResourceHeapReservedRange;
 	descriptor_heap_info.min_sampler_reserved_size					= 	descriptor_heap_properties.minSamplerHeapReservedRange;
 	descriptor_heap_info.min_sampler_reserved_size_with_embedded	= 	descriptor_heap_properties.minSamplerHeapReservedRangeWithEmbedded;
@@ -2884,14 +3534,13 @@ void VkGraphicsDriverBackend::query_adapter_limits() {
 	descriptor_heap_info.sampler_alignment	= 	descriptor_heap_properties.samplerDescriptorAlignment;
 	
 	using enum vk::DescriptorType;
-	descriptor_heap_info.sampler_size					=	adapter_.getDescriptorSizeEXT(eSampler,					gfx::dispatch());
-	descriptor_heap_info.combined_image_sampler_size	=	adapter_.getDescriptorSizeEXT(eCombinedImageSampler,	gfx::dispatch());
-	descriptor_heap_info.sampled_image_size				=	adapter_.getDescriptorSizeEXT(eSampledImage, 			gfx::dispatch());
-	descriptor_heap_info.storage_image_size				=	adapter_.getDescriptorSizeEXT(eStorageImage, 			gfx::dispatch());
-	descriptor_heap_info.uniform_texel_buffer_size		=	adapter_.getDescriptorSizeEXT(eUniformTexelBuffer,		gfx::dispatch());
-	descriptor_heap_info.storage_texel_buffer_size		=	adapter_.getDescriptorSizeEXT(eStorageTexelBuffer,		gfx::dispatch());
-	descriptor_heap_info.uniform_buffer_size			= 	adapter_.getDescriptorSizeEXT(eUniformBuffer, 			gfx::dispatch());
-	descriptor_heap_info.storage_buffer_size			= 	adapter_.getDescriptorSizeEXT(eStorageBuffer, 			gfx::dispatch());
+	descriptor_heap_info.sampler_size					=	adapter_.getDescriptorSizeEXT(eSampler);
+	descriptor_heap_info.sampled_image_size				=	adapter_.getDescriptorSizeEXT(eSampledImage);
+	descriptor_heap_info.storage_image_size				=	adapter_.getDescriptorSizeEXT(eStorageImage);
+	descriptor_heap_info.uniform_texel_buffer_size		=	adapter_.getDescriptorSizeEXT(eUniformTexelBuffer);
+	descriptor_heap_info.storage_texel_buffer_size		=	adapter_.getDescriptorSizeEXT(eStorageTexelBuffer);
+	descriptor_heap_info.uniform_buffer_size			= 	adapter_.getDescriptorSizeEXT(eUniformBuffer);
+	descriptor_heap_info.storage_buffer_size			= 	adapter_.getDescriptorSizeEXT(eStorageBuffer);
 }
 
 void VkGraphicsDriverBackend::request_adapter() {
@@ -3015,11 +3664,16 @@ void VkGraphicsDriverBackend::create_device_and_queues() {
 		.setShaderSharedFloat64Atomics(true)
 		.setShaderSharedFloat64AtomicAdd(true);
 	
-	auto descriptor_heap_features = vk::PhysicalDeviceDescriptorHeapFeaturesEXT()
+	auto shader_untyped_pointers_features = vk::PhysicalDeviceShaderUntypedPointersFeaturesKHR()
 		.setPNext(&atomic_float_1_features)
+		.setShaderUntypedPointers(true);
+	
+	auto descriptor_heap_features = vk::PhysicalDeviceDescriptorHeapFeaturesEXT()
+		.setPNext(&shader_untyped_pointers_features)
 		.setDescriptorHeap(true);
 	
 	auto device_features = vk::PhysicalDeviceFeatures()
+		.setShaderInt64(true)
 		.setSamplerAnisotropy(true)
 		.setFragmentStoresAndAtomics(true);
 	
@@ -3050,13 +3704,19 @@ void VkGraphicsDriverBackend::create_device_and_queues() {
 	queue_create_info[2].setQueueCount(static_cast<uint32_t>(transfer_queue_.size()));
 
 	std::vector device_extensions{
+#ifdef _DEBUG // Keep in every debug build but remove from release compiles
+		VK_EXT_DEVICE_FAULT_EXTENSION_NAME,
+		VK_KHR_DEVICE_FAULT_EXTENSION_NAME,
+		VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME,
+#endif
 		VK_KHR_SWAPCHAIN_EXTENSION_NAME,
 		VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME,
 		VK_EXT_MESH_SHADER_EXTENSION_NAME,
 		VK_EXT_SHADER_OBJECT_EXTENSION_NAME,
 		VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME,
 		VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME,
-		VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME
+		VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME,
+		VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME
 	};
 
 	const vk::DeviceCreateInfo &device_create_info = vk::DeviceCreateInfo()
@@ -3066,6 +3726,7 @@ void VkGraphicsDriverBackend::create_device_and_queues() {
 	    .setPEnabledFeatures(&device_features);
 	
 	device_ = adapter_.createDevice(device_create_info);
+	VULKAN_HPP_DEFAULT_DISPATCHER.init(device_);
 	
 	load_device_extension_functions();
 	
@@ -3115,7 +3776,8 @@ void VkGraphicsDriverBackend::create_allocator() {
 		.setVkGetMemoryWin32HandleKHR(nullptr);
 
 	const vma::AllocatorCreateInfo allocator_create_info = vma::AllocatorCreateInfo()
-		.setFlags(vma::AllocatorCreateFlagBits::eBufferDeviceAddress)
+		.setFlags(vma::AllocatorCreateFlagBits::eBufferDeviceAddress | vma::AllocatorCreateFlagBits::eKhrBindMemory2 | vma::AllocatorCreateFlagBits::eKhrMaintenance5)
+		.setVulkanApiVersion(VK_API_VERSION_1_4)
 		.setPhysicalDevice(adapter_)
 		.setDevice(device_)
 		.setPVulkanFunctions(&vulkanFunctions)
@@ -3329,16 +3991,17 @@ void VkGraphicsDriverBackend::load_instance_extension_functions() {
 }
 
 void VkGraphicsDriverBackend::load_device_extension_functions() {
-	DispatchExtender &d = dispatch_mutable();
-	d.vkCreateShadersEXT					= (PFN_vkCreateShadersEXT)						vkGetDeviceProcAddr(device_, "vkCreateShadersEXT");
-	d.vkCmdBindShadersEXT					= (PFN_vkCmdBindShadersEXT)						vkGetDeviceProcAddr(device_, "vkCmdBindShadersEXT");
-	d.vkCmdBindResourceHeapEXT				= (PFN_vkCmdBindResourceHeapEXT)				vkGetDeviceProcAddr(device_, "vkCmdBindResourceHeapEXT");
-	d.vkCmdBindSamplerHeapEXT				= (PFN_vkCmdBindSamplerHeapEXT)					vkGetDeviceProcAddr(device_, "vkCmdBindSamplerHeapEXT");
-	d.vkCmdPushDataEXT						= (PFN_vkCmdPushDataEXT)						vkGetDeviceProcAddr(device_, "vkCmdPushDataEXT");
-	d.vkGetImageOpaqueCaptureDataEXT		= (PFN_vkGetImageOpaqueCaptureDataEXT)			vkGetDeviceProcAddr(device_, "vkGetImageOpaqueCaptureDataEXT");
-	d.vkGetPhysicalDeviceDescriptorSizeEXT	= (PFN_vkGetPhysicalDeviceDescriptorSizeEXT)	vkGetDeviceProcAddr(device_, "vkGetPhysicalDeviceDescriptorSizeEXT");
-	d.vkWriteResourceDescriptorsEXT			= (PFN_vkWriteResourceDescriptorsEXT)			vkGetDeviceProcAddr(device_, "vkWriteResourceDescriptorsEXT");
-	d.vkWriteSamplerDescriptorsEXT			= (PFN_vkWriteSamplerDescriptorsEXT)			vkGetDeviceProcAddr(device_, "vkWriteSamplerDescriptorsEXT");	
+	GET_DEVICE_FAULT_INFO_EXT = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(device_, "vkGetDeviceFaultInfoEXT");
+	//DispatchExtender &d = dispatch_mutable();
+	//d.vkCreateShadersEXT					= (PFN_vkCreateShadersEXT)						vkGetDeviceProcAddr(device_, "vkCreateShadersEXT");
+	//d.vkCmdBindShadersEXT					= (PFN_vkCmdBindShadersEXT)						vkGetDeviceProcAddr(device_, "vkCmdBindShadersEXT");
+	//d.vkCmdBindResourceHeapEXT				= (PFN_vkCmdBindResourceHeapEXT)				vkGetDeviceProcAddr(device_, "vkCmdBindResourceHeapEXT");
+	//d.vkCmdBindSamplerHeapEXT				= (PFN_vkCmdBindSamplerHeapEXT)					vkGetDeviceProcAddr(device_, "vkCmdBindSamplerHeapEXT");
+	//d.vkCmdPushDataEXT						= (PFN_vkCmdPushDataEXT)						vkGetDeviceProcAddr(device_, "vkCmdPushDataEXT");
+	//d.vkGetImageOpaqueCaptureDataEXT		= (PFN_vkGetImageOpaqueCaptureDataEXT)			vkGetDeviceProcAddr(device_, "vkGetImageOpaqueCaptureDataEXT");
+	//d.vkGetPhysicalDeviceDescriptorSizeEXT	= (PFN_vkGetPhysicalDeviceDescriptorSizeEXT)	vkGetDeviceProcAddr(device_, "vkGetPhysicalDeviceDescriptorSizeEXT");
+	//d.vkWriteResourceDescriptorsEXT			= (PFN_vkWriteResourceDescriptorsEXT)			vkGetDeviceProcAddr(device_, "vkWriteResourceDescriptorsEXT");
+	//d.vkWriteSamplerDescriptorsEXT			= (PFN_vkWriteSamplerDescriptorsEXT)			vkGetDeviceProcAddr(device_, "vkWriteSamplerDescriptorsEXT");	
 }
 
 // ReSharper disable CppMemberFunctionMayBeConst

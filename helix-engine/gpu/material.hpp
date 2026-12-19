@@ -99,8 +99,14 @@ public:
 		return diffuse_;
 	}
 	
-	[[nodiscard]] RID get_diffuse_texture_view() const {
-		return diffuse_view_;
+	[[nodiscard]] RID get_diffuse_texture_view() {
+		IGpuDriver* driver = GraphicsSystem::get_driver();
+		RID diffuse_texture = diffuse_view_;
+		if (!diffuse_view_.valid() && diffuse_.valid() && driver->is_image_valid(diffuse_))
+			create_view("material_diffuse_view", diffuse_, diffuse_view_);
+		else
+			diffuse_texture = driver->get_default_normal_image_view();
+		return diffuse_texture;
 	}
 
 	void set_diffuse_color_modulation(vec4 const &modulation) {

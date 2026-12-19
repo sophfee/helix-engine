@@ -471,7 +471,7 @@ namespace gltf {
 		id	scene;
 		Extensions	extensions;
 
-		[[nodiscard]] u32 get_accessor_count(i32 const accessorIndex) const { return accessors[accessorIndex].get_count(); }
+		[[nodiscard]] u32 get_accessor_count(i32 const accessorIndex) const { return static_cast<u32>(accessors[accessorIndex].get_count()); }
 
 		template <typename T>
 		[[nodiscard]] T *make_cursor(i32 const accessorIndex, i32 const valueIndex) {

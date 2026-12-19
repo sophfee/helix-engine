@@ -4,29 +4,24 @@
 // ReSharper disable CppClangTidyMiscUseAnonymousNamespace
 // ReSharper disable CppTooWideScope
 #include "mesh.hpp"
-#include "gltf.h"
-#include <Windows.h>
 
-#include <future>
 #include <cassert>
+#include <future>
 #include <utility>
-
-#include "material.hpp"
-#include "util.hpp"
-#include "khr/ktx.h"
-#include "khr/ktx_ext.h"
-#include "loaders/dds.hpp"
-
-#include "mesh.hpp"
-
+#include <Windows.h>
 #include <glm/gtx/string_cast.hpp>
 
 #include "draw_list.hpp"
 #include "driver.hpp"
+#include "gltf.h"
+#include "material.hpp"
 #include "png.h"
+#include "util.hpp"
 #include "backends/vulkan_backend.hpp"
 #include "engine/engine.h"
 #include "engine/main-loop.hpp"
+#include "khr/ktx.h"
+#include "loaders/dds.hpp"
 #include "renderers/renderer.hpp"
 
 namespace {
@@ -82,8 +77,17 @@ Mesh::Mesh(gltf::Data &data, _STD size_t const mesh_id, [[maybe_unused]] _STD si
 
 Mesh::~Mesh() {
 	IGpuDriver *driver = GraphicsSystem::get_driver();
-	driver->destroy_bind_group(bind_group_);
-	driver->destroy_buffer(buffer_);
+	
+	if (bind_group_.valid())
+		driver->destroy_bind_group(bind_group_);
+	if (buffer_.valid())
+		driver->destroy_buffer(buffer_);
+	
+	if (mesh_array_.valid())
+		driver->destroy_mesh_array(mesh_array_);
+	for (RID meshes : meshes_) {
+		driver->destroy_mesh(meshes);
+	}
 }
 
 _STD size_t Mesh::get_sub_mesh_count() const {
@@ -149,10 +153,8 @@ void Mesh::draw_all_sub_meshes(RenderPassInfo const &info) {
 		Vector<BindingResource::ImageBinding> orms(materials.size());
 
 		for (std::size_t i = 0; i < materials.size(); ++i) {
-			diffuses[i] = BindingResource::ImageBinding(materials[i]->get_diffuse_texture_view(),
-			                                            gfx::ImageLayout::eReadOnly);
-			normals[i] = BindingResource::ImageBinding(materials[i]->get_normal_texture_view(),
-			                                           gfx::ImageLayout::eReadOnly);
+			diffuses[i] = BindingResource::ImageBinding(materials[i]->get_diffuse_texture_view(), gfx::ImageLayout::eReadOnly);
+			normals[i] = BindingResource::ImageBinding(materials[i]->get_normal_texture_view(), gfx::ImageLayout::eReadOnly);
 			orms[i] = BindingResource::ImageBinding(materials[i]->get_orm_texture_view(), gfx::ImageLayout::eReadOnly);
 			materials[i]->dirty_bind_group = false;
 		}
@@ -188,10 +190,10 @@ void Mesh::draw_all_sub_meshes(RenderPassInfo const &info) {
 			bind_group_ = driver->create_bind_group(bind_group_descriptor);
 	}
 	driver->bind_vertex_buffer(cmd, VertexBufferDescriptor{
-		                           .buffer = buffer_,
-		                           .binding = 0,
-		                           .offset = vertex_buffer_offset_
-	                           });
+		.buffer = buffer_,
+		.binding = 0,
+		.offset = vertex_buffer_offset_
+	});
 	driver->bind_index_buffer(cmd, IndexBufferDescriptor{
 		                          .buffer = buffer_,
 		                          .index_type = gfx::IndexType::eUInt32,
@@ -204,6 +206,10 @@ void Mesh::draw_all_sub_meshes(RenderPassInfo const &info) {
 }
 
 void Mesh::set_material(std::size_t const index, SharedPtr<Material> const &material) {
+}
+
+RID Mesh::get_mesh_array_rid() const {
+	return mesh_array_;
 }
 
 constexpr auto alloc_block_step = 0x100000;
@@ -231,7 +237,7 @@ static void dds_load(gltf::Image const &image, std::shared_ptr<RID> const &impl)
 static void ktx_load(gltf::Image const &image, std::shared_ptr<Texture> const &impl) {
 	auto const ktx2 = image.ktx2_texture;
 	// Error const res = ktx::textureLoad(ktx2, impl->texture_object_);
-	//assert(res == OK);
+	// assert(res == OK);
 
 	ktxTexture_Destroy(ktx2);
 }
@@ -243,13 +249,10 @@ static RID png_load(Mesh &mesh, gltf::Image const &image, std::shared_ptr<RID> i
 		.label = "image",
 		.format = gfx::Format::eRgba8Unorm,
 		.usage = gfx::ImageUsage::eSampled | gfx::ImageUsage::eTransferDst,
-		.size = uvec3(static_cast<u32>(4096), static_cast<u32>(4096), 1u)
+		.size = uint3(static_cast<u32>(4096), static_cast<u32>(4096), 1u)
 	};
 	RID real_rid = driver->create_image(desc);
 
-	//mesh.async_tasks_.push_back(std::async([&mesh, real_rid, image, impl] {
-	//IGpuDriver *driver = GraphicsSystem::get_driver();
-	// std::shared_ptr should almost always be copied! The IDE will yell at you but this is good practice with concurrency.
 	FILE *f;
 	std::string uri(image.uri);
 	assert(fopen_s(&f,image.uri.c_str(), "rb") == 0);
@@ -289,7 +292,8 @@ static RID png_load(Mesh &mesh, gltf::Image const &image, std::shared_ptr<RID> i
 	VkDeviceSize const alloc_size = rowbytes * h;
 
 	const BufferDescriptor buffer_create_desc = {
-		.size = static_cast<u64>(w * h * 4),
+		.label = "staging buffer for png image",
+		.size = static_cast<std::size_t>(w * h * 4),
 		.usage = gfx::BufferUsage::eTransferSrc,
 		.memory_usage = gfx::MemoryUsage::eAuto,
 		.allocation_hints = gfx::AllocationHint::eHostSequentialWrite | gfx::AllocationHint::eAllowTransferInstead |
@@ -315,6 +319,8 @@ static RID png_load(Mesh &mesh, gltf::Image const &image, std::shared_ptr<RID> i
 
 	VkBufferImageCopy2 imageCopy2{
 		.sType = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2,
+		.pNext = nullptr,
+		.bufferOffset = 0,
 		.bufferRowLength = static_cast<u32>(w),
 		.bufferImageHeight = static_cast<u32>(h),
 		.imageSubresource = {
@@ -342,7 +348,7 @@ static RID png_load(Mesh &mesh, gltf::Image const &image, std::shared_ptr<RID> i
 	Engine::get_singleton()->add_lazy_task_to_main_thread_queue([&vk, fence, staging_buffer] {
 		VkResult result = vkWaitForFences(vk->get_device(), 1, &fence, VK_TRUE, 10);
 		if (result == VK_SUCCESS) {
-			vk->destroy_buffer(staging_buffer); // lazy but i hope it works!
+			vk->destroy_buffer(staging_buffer); // lazy but I hope it works!
 			vkDestroyFence(vk->get_device(), fence, nullptr);
 			return true;
 		}
@@ -364,7 +370,7 @@ static void loadPNG(gltf::Image const &image, std::shared_ptr<Texture> const &im
 		impl->uploadImage2D(
 			image.external_data->data(),
 			0,
-			ivec2(0, 0),
+			ifloat2(0, 0),
 			image.size,
 			pixel_format,
 			gl::PixelType::UnsignedByte
@@ -375,7 +381,7 @@ static void loadPNG(gltf::Image const &image, std::shared_ptr<Texture> const &im
 		impl->uploadImage2D(
 			image.external_data->data(),
 			0,
-			ivec2(0, 0),
+			ifloat2(0, 0),
 			image.size,
 			pixel_format,
 			gl::PixelType::UnsignedByte
@@ -550,7 +556,7 @@ static SharedPtr<Material> loadMaterial(Mesh &mesh, gltf::Data &data, gltf::Mate
 #endif
 
 template <typename T, std::size_t OFFSET>
-[[maybe_unused]] static void iterate(gltf::Data &data, Vector<Vertex> &out_vertices, gltf::id const acc,
+[[maybe_unused]] static void iterate(gltf::Data &data, Vector<gfx::Vertex> &out_vertices, gltf::id const acc,
                                      std::size_t const count) {
 	Span<T> span = accessor_span<T>(data, acc);
 	for (std::size_t i = 0; i < count; ++i)
@@ -558,7 +564,7 @@ template <typename T, std::size_t OFFSET>
 }
 
 template <typename T, std::size_t OFFSET>
-[[maybe_unused]] static void iterate(gltf::Data &data, Vector<Vertex> &out_vertices, gltf::id const acc,
+[[maybe_unused]] static void iterate(gltf::Data &data, Vector<gfx::Vertex> &out_vertices, gltf::id const acc,
                                      std::size_t const count, auto fun) {
 	Span<T> span = accessor_span<T>(data, acc);
 	for (std::size_t i = 0; i < count; ++i) {
@@ -569,7 +575,7 @@ template <typename T, std::size_t OFFSET>
 }
 
 void Mesh::process_primitive_into_vertex_vector(gltf::Data &data, gltf::Primitive const &primitive,
-                                                Vector<Vertex> &out_vertices) {
+                                                Vector<gfx::Vertex> &out_vertices) {
 	_STD size_t count_ = 0;
 
 	for (auto const &[name, accessor_id] : primitive.attributes) {
@@ -585,9 +591,9 @@ void Mesh::process_primitive_into_vertex_vector(gltf::Data &data, gltf::Primitiv
 	for (auto const &[name, accessor_id] : primitive.attributes) {
 		switch (hash(name)) {
 		case hash("POSITION"): {
-			Span<vec3> positions = accessor_span<vec3>(data, accessor_id);
+			Span<float3> positions = accessor_span<float3>(data, accessor_id);
 			size_t i = 0;
-			for (vec3 const &pos : positions) {
+			for (float3 const &pos : positions) {
 				if (i >= count_) break;
 				out_vertices[i].position = pos;
 				++i;
@@ -595,9 +601,9 @@ void Mesh::process_primitive_into_vertex_vector(gltf::Data &data, gltf::Primitiv
 			break;
 		}
 		case hash("NORMAL"): {
-			Span<vec3> normals = accessor_span<vec3>(data, accessor_id);
+			Span<float3> normals = accessor_span<float3>(data, accessor_id);
 			size_t i = 0;
-			for (vec3 const &normal : normals) {
+			for (float3 const &normal : normals) {
 				if (i >= count_) break;
 				out_vertices[i].normal = normal;
 				++i;
@@ -605,9 +611,9 @@ void Mesh::process_primitive_into_vertex_vector(gltf::Data &data, gltf::Primitiv
 			break;
 		}
 		case hash("TANGENT"): {
-			Span<vec4> tangents = accessor_span<vec4>(data, accessor_id);
+			Span<float4> tangents = accessor_span<float4>(data, accessor_id);
 			size_t i = 0;
-			for (vec4 const &tangent : tangents) {
+			for (float4 const &tangent : tangents) {
 				if (i >= count_) break;
 				out_vertices[i].tangent = tangent;
 				++i;
@@ -615,19 +621,19 @@ void Mesh::process_primitive_into_vertex_vector(gltf::Data &data, gltf::Primitiv
 			break;
 		}
 		case hash("TEXCOORD_0"): {
-			Span<vec2> uvs = accessor_span<vec2>(data, accessor_id);
+			Span<float2> uvs = accessor_span<float2>(data, accessor_id);
 			size_t i = 0;
-			for (vec2 const &uv : uvs) {
+			for (float2 const &uv : uvs) {
 				if (i >= count_) break;
-				out_vertices[i].texcoord0 = uv;
+				out_vertices[i].uv = uv;
 				++i;
 			}
 			break;
 		}
 		//case hash("TEXCOORD_1"): {
-		//	Span<vec2> uvs = accessorSpan<vec2>(data, accessor_id);
+		//	Span<float2> uvs = accessorSpan<float2>(data, accessor_id);
 		//	size_t i = 0;
-		//	for (vec2 const& uv : uvs) {
+		//	for (float2 const& uv : uvs) {
 		//		if (i >= count_) break;
 		//		//out_vertices[i].texcoord1 = uv;
 		//		++i;
@@ -641,9 +647,9 @@ void Mesh::process_primitive_into_vertex_vector(gltf::Data &data, gltf::Primitiv
 }
 
 GpuMesh Mesh::process_primitive_to_individual_vectors(gltf::Data &data, gltf::Primitive const &primitive,
-                                                      Vector<vec3> &position_vector, Vector<vec3> &normal_vector,
-                                                      Vector<vec4> &tangent_vector, Vector<vec2> &texcoord0_vector,
-                                                      Vector<vec2> &texcoord1_vector) {
+                                                      Vector<float3> &position_vector, Vector<float3> &normal_vector,
+                                                      Vector<float4> &tangent_vector, Vector<float2> &texcoord0_vector,
+                                                      Vector<float2> &texcoord1_vector) {
 	_STD size_t count_ = 0;
 
 	for (auto const &[name, accessor_id] : primitive.attributes) {
@@ -659,15 +665,15 @@ GpuMesh Mesh::process_primitive_to_individual_vectors(gltf::Data &data, gltf::Pr
 	texcoord0_vector.reserve(texcoord0_vector.capacity() + count_);
 	texcoord1_vector.reserve(texcoord1_vector.capacity() + count_);
 
-	vec3 bounds_min(0.0f);
-	vec3 bounds_max(0.0f);
+	float3 bounds_min(0.0f);
+	float3 bounds_max(0.0f);
 
 	for (auto const &[name, accessor_id] : primitive.attributes) {
 		switch (hash(name)) {
 		case hash("POSITION"): {
-			std::span<vec3> positions = accessor_span<vec3>(data, accessor_id);
+			std::span<float3> positions = accessor_span<float3>(data, accessor_id);
 			position_vector.insert(position_vector.end(), positions.begin(), positions.end());
-			for (vec3 const &pos : positions) {
+			for (float3 const &pos : positions) {
 				//< calculate min and max
 				bounds_min.x = std::min(bounds_min.x, pos.x);
 				bounds_min.y = std::min(bounds_min.y, pos.y);
@@ -680,22 +686,22 @@ GpuMesh Mesh::process_primitive_to_individual_vectors(gltf::Data &data, gltf::Pr
 			break;
 		}
 		case hash("NORMAL"): {
-			std::span<vec3> normals = accessor_span<vec3>(data, accessor_id);
+			std::span<float3> normals = accessor_span<float3>(data, accessor_id);
 			normal_vector.insert(normal_vector.end(), normals.begin(), normals.end());
 			break;
 		}
 		case hash("TANGENT"): {
-			std::span<vec4> tangents = accessor_span<vec4>(data, accessor_id);
+			std::span<float4> tangents = accessor_span<float4>(data, accessor_id);
 			tangent_vector.insert(tangent_vector.end(), tangents.begin(), tangents.end());
 			break;
 		}
 		case hash("TEXCOORD_0"): {
-			std::span<vec2> texcoords = accessor_span<vec2>(data, accessor_id);
+			std::span<float2> texcoords = accessor_span<float2>(data, accessor_id);
 			texcoord0_vector.insert(texcoord0_vector.end(), texcoords.begin(), texcoords.end());
 			break;
 		}
 		case hash("TEXCOORD_1"): {
-			std::span<vec2> texcoords1 = accessor_span<vec2>(data, accessor_id);
+			std::span<float2> texcoords1 = accessor_span<float2>(data, accessor_id);
 			texcoord1_vector.insert(texcoord1_vector.end(), texcoords1.begin(), texcoords1.end());
 			break;
 		}
@@ -706,13 +712,13 @@ GpuMesh Mesh::process_primitive_to_individual_vectors(gltf::Data &data, gltf::Pr
 
 	// Ensure all attribute vectors have the same size (use defaults for missing attributes)
 	if (position_vector.size() > normal_vector.size())
-		normal_vector.resize(position_vector.size(), vec3(0.0f, 1.0f, 0.0f)); // Default normal is up
+		normal_vector.resize(position_vector.size(), float3(0.0f, 1.0f, 0.0f)); // Default normal is up
 	if (position_vector.size() > tangent_vector.size())
-		tangent_vector.resize(position_vector.size(), vec4(1.0f, 0.0f, 0.0f, 1.0f)); // Default tangent
+		tangent_vector.resize(position_vector.size(), float4(1.0f, 0.0f, 0.0f, 1.0f)); // Default tangent
 	if (position_vector.size() > texcoord0_vector.size())
-		texcoord0_vector.resize(position_vector.size(), vec2(0.0f, 0.0f));
+		texcoord0_vector.resize(position_vector.size(), float2(0.0f, 0.0f));
 	if (position_vector.size() > texcoord1_vector.size())
-		texcoord1_vector.resize(position_vector.size(), vec2(0.0f, 0.0f));
+		texcoord1_vector.resize(position_vector.size(), float2(0.0f, 0.0f));
 
 	GpuMesh mesh;
 	mesh.localBoundsMin = bounds_min;
@@ -730,7 +736,7 @@ bool Mesh::disposed() const {
 	return false;
 }
 
-static size_t optimize(const Vector<Vertex> &vertices, const Vector<u32> &indices, Vector<Vertex> &vertices_out,
+static size_t optimize(const Vector<gfx::Vertex> &vertices, const Vector<u32> &indices, Vector<gfx::Vertex> &vertices_out,
                        Vector<u32> &indices_out) {
 	const std::size_t index_count = indices.size();
 	const std::size_t vertex_count = vertices.size();
@@ -745,7 +751,7 @@ static size_t optimize(const Vector<Vertex> &vertices, const Vector<u32> &indice
 	return unique_vertex_count;
 }
 
-static void build_meshlets(Vector<Vertex> const &vertices, Vector<u32> const &indices, Vector<Meshlet> &meshlets_out,
+static void build_meshlets(Vector<gfx::Vertex> const &vertices, Vector<u32> const &indices, Vector<Meshlet> &meshlets_out,
                            Vector<u32> &meshlet_vertices_out, Vector<u8> &meshlet_triangles_out) {
 	constexpr size_t max_vertices = 64;
 	constexpr size_t max_triangles = 64;
@@ -809,7 +815,7 @@ static void build_meshlets(Vector<Vertex> const &vertices, Vector<u32> const &in
 }
 
 static void build_mesh_primitive_for_mesh_shading_pipeline(const String &mesh_name, Mesh::Primitive &prim, Mesh *mesh,
-                                                           const Vector<Vertex> &vertices, const Vector<u32> &indices) {
+                                                           const Vector<gfx::Vertex> &vertices, const Vector<u32> &indices) {
 	Vector<Meshlet> meshlets;
 	Vector<u32> meshlet_vertices(indices.size());
 	Vector<u8> meshlet_triangles(indices.size());
@@ -826,7 +832,7 @@ static void build_mesh_primitive_for_mesh_shading_pipeline(const String &mesh_na
 }
 
 static void build_mesh_primitive_for_standard_shading_pipeline(const String &mesh_name, Mesh::Primitive &prim,
-                                                               Mesh *mesh, const Vector<Vertex> &vertices,
+                                                               Mesh *mesh, const Vector<gfx::Vertex> &vertices,
                                                                const Vector<u32> &indices) {
 	prim.loader_type = Mesh::MeshLoaderType::eStandard;
 
@@ -853,7 +859,7 @@ static void build_mesh_primitive_for_standard_shading_pipeline(const String &mes
 
 constexpr Mesh::MeshLoaderType loader = Mesh::MeshLoaderType::eStandard;
 
-static Mesh::Primitive build_mesh_primitive(const String &mesh_name, Mesh *mesh, Vector<Vertex> &vertices,
+static Mesh::Primitive build_mesh_primitive(const String &mesh_name, Mesh *mesh, Vector<gfx::Vertex> &vertices,
                                             Vector<u32> &indices) {
 	Mesh::Primitive prim;
 	switch (loader) {
@@ -889,10 +895,12 @@ void Mesh::process_mesh(gltf::Data &data, gltf::Mesh const &mesh, Vector<SharedP
 	Vector<GpuMeshInstance> mesh_instances;
 
 	Vector<VkDrawIndexedIndirectCommand> indirect_commands;
-	Vector<DrawList<>::Mesh> draw_list_meshes;
+	Vector<DrawList::Mesh> draw_list_meshes;
 
-	Vector<Vertex> whole_vertices;
+	Vector<gfx::Vertex> whole_vertices;
 	Vector<u32> whole_indices;
+	
+	mesh_array_ = driver->create_mesh_array();
 
 	u32 indices_count = 0u;
 
@@ -900,8 +908,9 @@ void Mesh::process_mesh(gltf::Data &data, gltf::Mesh const &mesh, Vector<SharedP
 		switch (renderer->get_renderer_type()) {
 		case RendererType::FORWARD: {
 			SharedPtr<Material> material = load_material(*this, data, primitive.material);
-			// Vertex (soon to be marked deprecated) and DrawList<>::Vertex (new) are congruent, they can be C pointer casted into each other.
-			Vector<Vertex> vertices;
+			// Vertex (soon to be marked deprecated) and DrawList<>::Vertex (new) are congruent, they can be C pointer cast into each other.
+			Vector<gfx::Vertex> vertices;
+			gfx::Vertex v;
 			Vector<u32> indices;
 			Vector<float3> positions;
 			Vector<float3> normals;
@@ -958,14 +967,14 @@ void Mesh::process_mesh(gltf::Data &data, gltf::Mesh const &mesh, Vector<SharedP
 				vertices[i].position = positions[i];
 				vertices[i].normal = normals[i];
 				vertices[i].tangent = tangents[i];
-				vertices[i].texcoord0 = texcoord0s[i];
+				vertices[i].uv = texcoord0s[i];
 			}
 
-			Vector<Vertex> optimized_vertices(vertices.size());
+			Vector<gfx::Vertex> optimized_vertices(vertices.size());
 			Vector<u32> optimized_indices(indices.size());
 			size_t unique_vertex_count = optimize(vertices, indices, optimized_vertices, optimized_indices);
 			optimized_vertices.resize(unique_vertex_count);
-
+			
 			indirect_commands.push_back(VkDrawIndexedIndirectCommand{
 				.indexCount = static_cast<u32>(optimized_indices.size()),
 				.instanceCount = 1,
@@ -974,7 +983,7 @@ void Mesh::process_mesh(gltf::Data &data, gltf::Mesh const &mesh, Vector<SharedP
 				.firstInstance = 0
 			});
 
-			draw_list_meshes.push_back(DrawList<>::Mesh{
+			draw_list_meshes.push_back(DrawList::Mesh{
 				.vertices = nullptr, // GPU Pointer
 				.indices = nullptr,  // GPU Pointer
 				.vertex_count = static_cast<u32>(optimized_vertices.size()),
@@ -983,10 +992,23 @@ void Mesh::process_mesh(gltf::Data &data, gltf::Mesh const &mesh, Vector<SharedP
 				.bounds_max = float4(gpu_mesh.localBoundsMax, 0.0),
 				.padding = 0
 			});
-
-			whole_vertices.insert(whole_vertices.end(), optimized_vertices.begin(), optimized_vertices.end());
-			whole_indices.insert(whole_indices.end(), optimized_indices.begin(), optimized_indices.end());
-			materials.push_back(material);
+			
+			RID mesh_rid = driver->create_mesh();
+			driver->mesh_set_vertex_data(mesh_rid, optimized_vertices);
+			driver->mesh_set_index_data(mesh_rid, optimized_indices);
+			
+			RID mat = driver->create_material();
+			
+			driver->material_set_texture(mat, "diffuse", material->get_diffuse_texture_view());
+			driver->material_set_texture(mat, "orm", material->get_orm_texture_view());
+			driver->material_set_texture(mat, "normal", material->get_normal_texture_view());
+			
+			driver->mesh_set_material(mesh_rid, mat);
+			
+			driver->mesh_push_updates(mesh_rid);
+			driver->mesh_array_push(mesh_array_, mesh_rid);
+			
+			meshes_.push_back(mesh_rid);
 
 			++label_suffix;
 			++primitive_count_;
@@ -998,52 +1020,7 @@ void Mesh::process_mesh(gltf::Data &data, gltf::Mesh const &mesh, Vector<SharedP
 			break;
 		}
 	}
-
-	Primitive prim;
-	prim.loader_type = Mesh::MeshLoaderType::eStandard;
-
-	size_t buffer_size = 0;
-
-	size_t commands_size = indirect_commands.size() * sizeof(VkDrawIndexedIndirectCommand);
-	size_t vertex_size = whole_vertices.size() * sizeof(Vertex);
-	size_t indices_size = whole_indices.size() * sizeof(u32);
-
-	buffer_size += commands_size;
-	buffer_size += sizeof(u32);
-	buffer_size += vertex_size;
-	buffer_size += indices_size;
-
-	const BufferDescriptor descriptor{
-		.label = "mesh",
-		.size = buffer_size,
-		.usage = gfx::BufferUsage::eUniform | gfx::BufferUsage::eStorage
-		         | gfx::BufferUsage::eShaderDeviceAddress,
-		.memory_usage = gfx::MemoryUsage::eAuto,
-		.allocation_hints = gfx::AllocationHint::eHostSequentialWrite
-		                    | gfx::AllocationHint::eAllowTransferInstead
-		                    | gfx::AllocationHint::eMapped
-	};
-
-	buffer_ = driver->create_buffer(descriptor);
-
-	u8 *buffer_addr = (u8*)driver->get_buffer_virtual_address(buffer_);
-	u8 *mapped = (u8*)driver->get_mapped_data(buffer_);
-
-	std::size_t v_count = 0;
-	std::size_t i_count = 0;
-	for (DrawList<>::Mesh &m : draw_list_meshes) {
-		m.vertices = (DrawList<>::Vertex*)(buffer_addr + (v_count * sizeof(Vertex)));
-		m.indices = (u32*)(buffer_addr + vertex_size + (i_count * sizeof(u32)));
-		v_count += m.vertex_count;
-		i_count += m.index_count;
-	}
-
-	std::memcpy(mapped, indirect_commands.data(), commands_size);
-	std::memcpy(mapped + commands_size, &primitive_count_, sizeof(u32));
-	std::memcpy(mapped + commands_size + sizeof(u32), whole_vertices.data(), sizeof(Vertex) * whole_vertices.size());
-	std::memcpy(mapped + commands_size + sizeof(u32) + vertex_size, whole_indices.data(),
-	            sizeof(u32) * whole_indices.size());
-	count_offset_ = commands_size;
-	vertex_buffer_offset_ = commands_size + sizeof(u32);
-	index_buffer_offset_ = commands_size + sizeof(u32) + vertex_size;
+	
+	driver->update_mesh_array(mesh_array_);
+	//driver->draw_batch_push(renderer->get_primary_draw_batch(), mesh_array_, glm::identity<float4x4>(), glm::identity<float3x4>());
 }

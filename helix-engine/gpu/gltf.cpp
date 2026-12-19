@@ -374,7 +374,7 @@ static gltf::Image parse_image(_STD filesystem::path &path, std::string uri) {
 			bool is_normal = uri.ends_with("ormal.png"); // Avoid case-sensitive errors.
 			
 			if (FILE *ktx_image = fopen(ktxPath.c_str(), "rb"); ktx_image != nullptr && !is_normal) {
-				HELIX_ASSUME(fclose(ktx_image) == 0); // we know it exists, but we will use libktx's file system
+				HELIX_ASSUME(fclose(ktx_image) == 0, "asdkjlnasdnklsfdl"); // we know it exists, but we will use libktx's file system
 				ktxTexture *ktx_texture;
 				ktxResult result = ktxTexture_CreateFromNamedFile(ktxPath.c_str(), 0, &ktx_texture);
 				if (result == KTX_SUCCESS) {
@@ -383,7 +383,7 @@ static gltf::Image parse_image(_STD filesystem::path &path, std::string uri) {
 							khr_df_model_e color_model = ktxTexture2_GetColorModel_e((ktxTexture2 *)ktx_texture);
 							ktx_transcode_fmt_e tf;
 
-							switch (color_model) {
+							switch (color_model) {  // NOLINT(clang-diagnostic-switch-enum)
 								case KHR_DF_MODEL_UASTC:
 									tf = KTX_TTF_ASTC_4x4_RGBA;
 									break;

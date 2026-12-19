@@ -18,7 +18,10 @@ enum class RendererType {
 	FORWARD_MULTI
 };
 
-struct SceneData {
+/**
+ * \brief Deprecated scene data structure, use <code>SceneData</code>
+ */
+struct SceneDataDEPRECATED {
 	float4x4 view;
 	float4x4 proj;
 	float4x4 proj_view;
@@ -41,6 +44,22 @@ struct SceneData {
 	float delta_time;
 };
 
+struct CameraInfo {
+	float4x4 view;
+	float4x4 proj;
+	float4x4 proj_view;
+	float4x4 inv_view;
+	float4x4 inv_proj;
+	float4x4 inv_proj_view;
+	float4 world_position;
+};
+
+struct SceneData {
+	CameraInfo camera;
+	float time;
+	float delta_time;
+};
+
 //
 // Defines the necessary methods for a renderer.
 //
@@ -57,8 +76,14 @@ public:
 	[[nodiscard]] virtual RID get_primary_bind_group_layout() const = 0;
 	virtual void request_new_frame() = 0;
 	
+	[[nodiscard]] virtual RID get_primary_draw_batch() const = 0;
+	
+	[[nodiscard]] virtual const SceneDataDEPRECATED &get_scene_data_DEPRECATED() const = 0;
+	[[nodiscard]] virtual SceneDataDEPRECATED &get_scene_data_DEPRECATED() = 0;
+	
 	[[nodiscard]] virtual const SceneData &get_scene_data() const = 0;
 	[[nodiscard]] virtual SceneData &get_scene_data() = 0;
+	
 	[[nodiscard]] virtual RID get_scene_data_rid() const = 0;
 	
 	[[nodiscard]] virtual SharedPtr<SceneTree> get_scene_tree() const = 0;

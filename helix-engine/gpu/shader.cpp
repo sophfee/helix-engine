@@ -7,6 +7,7 @@
 #include "mesh.hpp"
 #include "shader_manager.hpp"
 #include "util.hpp"
+#include "engine/engine.h"
 
 
 gfx::Material::Material(const String &name, const String &path) {
@@ -146,7 +147,7 @@ namespace  {
 		case hash("TEXCOORD0"):
 			attribute.location = 3;
 			attribute.format = gfx::Format::eRg32Sfloat;
-			attribute.offset = offsetof(Vertex, texcoord0);
+			attribute.offset = offsetof(Vertex, uv);
 			break;
 		}
 		if (!std::ranges::any_of(attributes, [&](const VertexInputAttributeDescriptor &existing) {
@@ -177,11 +178,11 @@ void gfx::Material::reflect() {
 	});
 	bindings_.push_back(MaterialBindingType::BufferBinding);
 	
-	vertex_input_descriptor.bindings.push_back(VertexInputBindingDescriptor{
-		.binding = 0,
-		.stride = sizeof(Vertex),
-		.input_rate = InputRate::eVertex
-	});
+	//vertex_input_descriptor.bindings.push_back(VertexInputBindingDescriptor{
+	//	.binding = 0,
+	//	.stride = sizeof(Vertex),
+	//	.input_rate = InputRate::eVertex
+	//});
 	
 	for (u32 param = 0u; param < program_layout->getParameterCount(); ++param) {
 		slang::VariableLayoutReflection *var = program_layout->getParameterByIndex(param);
@@ -227,13 +228,17 @@ void gfx::Material::reflect() {
 		pipeline_layout_descriptor.push_constants.push_back(shaderInfo.push_constant_range);
 	}
 	
-	pipeline_layout_ = driver->create_pipeline_layout(pipeline_layout_descriptor);
+	// pipeline_layout_ = driver->create_pipeline_layout(pipeline_layout_descriptor);
+	
 	
 	GraphicsPipelineDescriptor graphics_pipeline_descriptor {
-		.layout = pipeline_layout_,
 		.stages = {
 			pipeline_stage(shader_infos_[0].shader_module, shader_infos_[0].shader_stage, shader_infos_[0].entry_point),
 			pipeline_stage(shader_infos_[1].shader_module, shader_infos_[1].shader_stage, shader_infos_[1].entry_point)
+		},
+		.rendering = {
+			.color_formats = { gfx::Format::eWindow },
+			.depth_format = gfx::Format::eDepth32SfloatStencil8Uint
 		},
 		.vertex_input = vertex_input_descriptor,
 		.input_assembly = InputAssemblyDescriptor::topology(PrimitiveTopology::eTriangleList),
@@ -241,7 +246,10 @@ void gfx::Material::reflect() {
 			.viewports = { viewport(800.0f, 600.0f) },
 			.scissors = { Rect2D{.offset = {0, 0}, .extent = {800, 600} } }
 		},
-		.dynamic_states = { DynamicState::eViewport, DynamicState::eScissor },
+		.rasterization = {
+			.cull_mode = gfx::CullMode::eNone,
+		},
+		.dynamic_states = { DynamicState::eViewport, DynamicState::eScissor } //, DynamicState::eDepthTestEnable, DynamicState::eDepthWriteEnable },
 	};
 	
 	
@@ -259,7 +267,7 @@ void gfx::Material::process_entry_point(Slang::ComPtr<slang::IEntryPoint> entry_
 	
 	Slang::ComPtr<slang::IBlob> spirv_code;
 	const SlangResult result = linked_program->getEntryPointCode(0, 0, spirv_code.writeRef(), diagnostics.writeRef());
-	if (result != SLANG_OK) {
+	if (result != SLANG_OK || diagnostics) {
 		std::cerr << "Failed to get SPIR-V code for entry point: " << diagnostics->getBufferPointer() << '\n';
 		return;
 	}
@@ -310,7 +318,7 @@ void gfx::Material::process_entry_point(Slang::ComPtr<slang::IEntryPoint> entry_
 			push_constant_max = std::max(push_constant_max, var->getOffset() + var->getTypeLayout()->getSize(slang::ParameterCategory::Uniform));
 		}
 		else if (var->getCategory() == slang::ParameterCategory::VaryingInput) {
-			reflect_vertex_input(var, attributes);
+			//reflect_vertex_input(var, attributes);
 		}
 	}
 	

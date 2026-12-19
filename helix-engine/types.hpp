@@ -58,6 +58,8 @@ using i64 = _STD int64_t;
 using f32 = _STD float_t;
 using f64 = _STD double_t;
 
+using Size = _STD size_t;
+
 template <typename T> using Vector = _STD vector<T>;
 template <typename T> using List = _STD list<T>;
 template <typename T> using Queue = _STD queue<T>;
@@ -139,6 +141,27 @@ struct Slot {
 
 template <typename T>
 class SlotPool {
+public:
+	SlotPool() = default;
+	
+	SlotPool(SlotPool&& o) noexcept {
+		std::scoped_lock lock(o.mutex_);
+		slots_ = std::move(o.slots_);
+		free_slots_ = std::move(o.free_slots_);
+	}
+	
+	SlotPool& operator=(SlotPool&& o) noexcept {
+		if (this != &o) {
+			std::scoped_lock lock(mutex_, o.mutex_);
+			slots_ = std::move(o.slots_);
+			free_slots_ = std::move(o.free_slots_);
+		}
+		return *this;
+	}
+
+	SlotPool(const SlotPool&) = delete;
+	SlotPool& operator=(const SlotPool&) = delete;
+	
 public:
 	struct Handle {
 		SlotPool* pool = nullptr;
@@ -264,6 +287,50 @@ public:
 			.generation = entry.generation
 		};
 	}
+	
+	[[nodiscard]] Handle emplace(const T& value) {
+		std::scoped_lock lock(mutex_);
+		const u32 slot = acquire_slot_();
+		Slot<T> &entry = slots_[slot];
+		if constexpr (std::is_copy_assignable_v<T>)
+			entry.value = value;
+		else
+			new(&entry.value) T(value);
+		entry.occupied = true;
+		return Handle{
+			.pool = this,
+			.slot = slot,
+			.generation = entry.generation
+		};
+	}
+	
+	[[nodiscard]] Handle emplace() {
+		std::scoped_lock lock(mutex_);
+		const u32 slot = acquire_slot_();
+		Slot<T> &entry = slots_[slot];
+		if constexpr (std::is_default_constructible_v<T>)
+			entry.value = T();
+		else
+			new(&entry.value) T();
+		entry.occupied = true;
+		return Handle{
+			.pool = this,
+			.slot = slot,
+			.generation = entry.generation
+		};
+	}
+	
+	template <typename F>
+	Handle emplace_with(F&& make) {
+		// make() returns a prvalue T
+		std::scoped_lock lock(mutex_);
+		const u32 slot = acquire_slot_();
+		Slot<T>& entry = slots_[slot];
+		std::construct_at(&entry.value, make());  // or: new (&entry.value) T(make());
+		entry.occupied = true;
+		return {this, slot, entry.generation};
+	}
+	
 
 	[[nodiscard]] T* get(const u32 slot, const u32 generation) {
 		assert(slot < slots_.size());
@@ -319,7 +386,10 @@ public:
 		Slot<T>& entry = slots_[slot];
 		if (!entry.occupied || entry.generation != generation) return false;
 		entry.occupied = false;
-		std::memset(&entry.value, 0, sizeof(T));
+		if constexpr (std::is_trivially_destructible_v<T>)
+			std::memset(&entry.value, 0, sizeof(T));
+		else
+			entry.value.~T();
 		++entry.generation;
 		free_slots_.push_back(slot);
 		return true;
@@ -345,6 +415,26 @@ public:
 		std::scoped_lock lock(mutex_);
 		slots_.clear();
 		free_slots_.clear();
+	}
+	
+	[[nodiscard]] size_t capacity() const {
+		return slots_.capacity();
+	}
+	
+	[[nodiscard]] T const & operator[](const RID rid) const {
+		return *get(rid);
+	}
+	
+	[[nodiscard]] T& operator[](const RID rid) {
+		return *get(rid);
+	}
+	
+	[[nodiscard]] const Vector<Slot<T>> &get_slots() const {
+		return slots_;
+	}
+	
+	[[nodiscard]] Vector<Slot<T>> &get_slots() {
+		return slots_;
 	}
 
 	iterator begin() { return iterator(slots_.begin(), slots_.end()); }
@@ -595,7 +685,8 @@ template <typename Tl, typename Tr> requires (std::is_enum_v<Tl> && std::is_enum
 #define HELIX_STRINGIFY(BLAH) #BLAH
 
 #ifdef _DEBUG
-#define HELIX_ASSUME(CONDITION, MESSAGE, ...) if (!(CONDITION)) _UNLIKELY { HELIX_ERR_PRINT("[HELIX ENGINE] Assertion failed: " ##MESSAGE## " at Line " HELIX_STRINGIFY(__LINE__) " in " HELIX_STRINGIFY(_FILE__) "\n", ##__VA_ARGS__); }
+#define ___HELIX_ASSUME(CONDITION, MESSAGE, ...) if (!(CONDITION)) _UNLIKELY { HELIX_ERR_PRINT("[HELIX ENGINE] Assertion failed: " ##MESSAGE## " at Line " HELIX_STRINGIFY(__LINE__) " in " HELIX_STRINGIFY(_FILE__) "\n", ##__VA_ARGS__); }
+#define HELIX_ASSUME(CONDITION, MESSAGE) assert(CONDITION && MESSAGE)
 #else
 #define HELIX_ASSUME(CONDITION, MESSAGE) __assume(CONDITION);
 #endif

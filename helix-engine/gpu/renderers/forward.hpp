@@ -1,14 +1,14 @@
 ﻿#pragma once
 
-#include "types.hpp"
-#include "math.hpp"
 #include "renderer.hpp"
+#include "types.hpp"
 #include "ecs/light.hpp"
-#include "ecs/core/core_includes.hpp"
 #include "engine/rid.hpp"
-#include "gpu/geometry.hpp"
 #include "gpu/hi_z.hpp"
 #include "gpu/mesh.hpp"
+
+
+#include "gpu/shader.hpp"
 
 struct Vertex;
 class EditorCamera3D;
@@ -37,16 +37,21 @@ public:
 	[[nodiscard]] RID get_primary_bind_group_layout() const override;
 	void request_new_frame() override;
 	
-	[[nodiscard]] const SceneData &get_scene_data() const override;
-	[[nodiscard]] SceneData &get_scene_data() override;
+	[[nodiscard]] RID get_primary_draw_batch() const override;
+	
+	[[nodiscard]] const SceneDataDEPRECATED &get_scene_data_DEPRECATED() const override;
+	[[nodiscard]] SceneDataDEPRECATED &get_scene_data_DEPRECATED() override;
 	[[nodiscard]] RID get_scene_data_rid() const override;
 	
 	[[nodiscard]] SharedPtr<SceneTree> get_scene_tree() const override;
 	
 	void dispose() override;
 	[[nodiscard]] bool disposed() const override;
+	[[nodiscard]] const SceneData & get_scene_data() const override;
+	[[nodiscard]] SceneData & get_scene_data() override;
 
-public:
+	UniquePtr<gfx::Material> material;
+	
 	SceneData scene_data_;
 	SceneData* scene_data_mapped_address_;
 	CulledData culled_data_;
@@ -70,11 +75,14 @@ public:
 	RID indirect_draw_buffer_;
 	RID transforms_buffer_;
 	
+	RID batch_;
+	
 	HiZ hi_z;
 	
 	OmniLightShadowPass omni_light_shadow_pass;
 	
 	bool is_disposed_ = false;
+	bool is_up_to_date_ = false;
 	
 private:
 	

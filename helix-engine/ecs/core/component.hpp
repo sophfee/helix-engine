@@ -99,7 +99,7 @@ public:
 		for (const std::pair<RID, EntInfo*> ent_info : components_)
 			if (ent_info.second->entity_id == entity_rid) {
 				ent_info.second->component.destroy();
-				components_.erase(ent_info.first);
+				assert(components_.erase(ent_info.first));
 				break;
 			}
 #ifdef _DEBUG
@@ -165,6 +165,7 @@ template <typename T> typename ComponentProvider<T>::TComp * ComponentProvider<T
 				return (T*)ent_info.second;
 		}
 	}
+	return nullptr;
 }
 
 template <typename T> bool ComponentProvider<T>::contains(RID entity) {

@@ -13,8 +13,6 @@
 #include "engine/disposable.hpp"
 #include "engine/rid.hpp"
 
-#undef CreateSemaphore
-
 namespace slang {
 	struct IModule;
 }
@@ -217,7 +215,8 @@ namespace gfx {
 		eResourceDescriptorBuffer = 1 << 22,
 		ePushDescriptorsDescriptorBuffer = 1 << 23,
 		eMicromapBuildInputReadOnly = 1 << 24,
-		eMicromapStorage = 1 << 25
+		eMicromapStorage = 1 << 25,
+		eDescriptorHeap = 1 << 26
 	};
 	enum class ColorSpace {
 		eUndefined,
@@ -535,7 +534,11 @@ namespace gfx {
 		ePvrtc22BppSrgbBlockIMG,
 		ePvrtc24BppSrgbBlockIMG,
 		eRg16Sfixed5NV,
-		eRg16S105NV
+		eRg16S105NV,
+		/**
+		 * \brief Tells the Renderer to use the same format that is used on the Window's surface.
+		 */
+		eWindow
 	};
 	enum class FrontFace {
 		eCounterClockwise,
@@ -798,8 +801,8 @@ namespace gfx {
 		Optional<String> label;
 		u64 size = 0;
 		BitFlag<BufferUsage> usage = BufferUsage::eNone;
-		Optional<MemoryUsage> memory_usage;
-		Optional<AllocationHint> allocation_hints;
+		MemoryUsage memory_usage = MemoryUsage::eAuto;
+		AllocationHint allocation_hints = AllocationHint::eNone;
 	};
 	
 	struct SwizzleDescriptor {
@@ -1158,6 +1161,15 @@ namespace gfx {
 		RID shader;
 		ShaderStage stage;
 	};
+	struct Vertex {
+		float3 position;
+		float3 normal;
+		float2 uv;
+		float4 tangent;
+		float4 color;
+	};
+	
+	using Index = std::uint32_t;
 }
 
 #pragma region Enum & Descriptor Defs
@@ -1258,7 +1270,15 @@ public:
 	virtual bool initialize() = 0;
 	virtual void shutdown() = 0;
 	virtual void yield_for_commands() = 0;
-	
+
+	/**
+	 * \brief The Buffer system might be completely removed or deprecated.
+	 * Having buffers in the forward facing interface complicates things with
+	 * other Graphics APIs. For instance, OpenGL doesn't have a system for
+	 * retrieving the virtual address of a buffer, DX12 and Vulkan do.
+	 * 
+	 * 
+	 */
 	[[nodiscard]] virtual RID create_buffer(const BufferDescriptor &desc) = 0;
 	virtual void destroy_buffer(RID buffer_rid) = 0;
 	virtual void flush_buffer(RID buffer_rid, ::ivec2 range) = 0;
@@ -1267,6 +1287,11 @@ public:
 	[[nodiscard]] virtual void* map_buffer(const RID buffer_rid) = 0;
 	virtual void unmap_buffer(const RID buffer_rid) = 0;
 	[[nodiscard]] virtual void* get_mapped_data(const RID buffer_rid) = 0;
+	
+	template <typename T>
+	[[nodiscard]] std::add_pointer_t<T> get_mapped_data(const RID buffer_rid) {
+		return static_cast<std::add_pointer_t<T>>(get_mapped_data(buffer_rid));
+	}
 	
 	[[nodiscard]] virtual RID create_image() = 0;
 	[[nodiscard]] virtual RID create_image(const ImageDescriptor &desc) = 0;
@@ -1285,6 +1310,56 @@ public:
 	virtual void destroy_sampler(const RID sampler_rid) = 0;
 	[[nodiscard]] virtual RID get_default_sampler() const = 0;
 	
+	[[nodiscard]] virtual RID create_material() = 0;
+	virtual void material_set_texture(RID material, const char* name, RID texture) = 0;
+	virtual void destroy_material(RID material) = 0;
+
+	/**
+	 * \brief Meshes are renderable primitives with a single material. Models are collections of meshes, see <code>create_mesh_array</code>
+	 */
+	[[nodiscard]] virtual RID create_mesh() = 0;
+	/**
+	 * \brief Must call <code>mesh_push_updates</code> to see changes on the GPU and free extra data from the CPU.
+	 */
+	virtual void mesh_set_vertex_data(RID mesh, const gfx::Vertex* vertices, std::size_t vertex_count) = 0;
+	virtual void mesh_set_vertex_data(RID mesh, const Vector<gfx::Vertex>& vertices) = 0;
+	/**
+	 * \brief Must call <code>mesh_push_updates</code> to see changes on the GPU and free extra data from the CPU.
+	 */
+	virtual void mesh_set_index_data(RID mesh, const gfx::Index* indices, std::size_t index_count) = 0;
+	virtual void mesh_set_index_data(RID mesh, const Vector<gfx::Index>& indices) = 0;
+	/**
+	 * \brief This function does not require <code>mesh_push_updates</code> to be called, as it does not require adjustment to allocations.
+	 */
+	virtual void mesh_set_material(RID mesh, RID material) = 0;
+	/**
+	 * \brief Computes the staged update data and copies it to the GPU. All staging data is freed afterwards.
+	 */
+	virtual void mesh_push_updates(RID mesh) = 0;
+	virtual void destroy_mesh(RID mesh_rid) = 0;
+	
+	[[nodiscard]] virtual RID create_mesh_array() = 0;
+	virtual void mesh_array_push(RID mesh_array, RID mesh) = 0;
+	virtual void mesh_array_pop(RID mesh_array) = 0;
+	virtual void mesh_array_remove_at(RID mesh_array, u32 index) = 0;
+	virtual void mesh_array_set(RID mesh_array, u32 index, RID mesh) = 0;
+	[[nodiscard]] virtual RID mesh_array_get(RID mesh_array, u32 index) = 0;
+	[[nodiscard]] virtual u32 mesh_array_size(RID mesh_array) = 0;
+	virtual void update_mesh_array(RID mesh_array) = 0;
+	virtual void destroy_mesh_array(RID mesh_array_rid) = 0;
+	
+	[[nodiscard]] virtual RID create_draw_batch() = 0;
+	
+	virtual RID draw_batch_create_item(RID draw_batch) = 0;
+	virtual void draw_batch_item_set_mesh_array(RID draw_batch, RID item, RID mesh_array) = 0;
+	virtual void draw_batch_item_set_model(RID draw_batch, RID item, const float4x4 &model) = 0;
+	virtual void draw_batch_item_set_normal(RID draw_batch, RID item, const float3x4 &normal) = 0;
+	virtual void draw_batch_remove_item(RID draw_batch, RID item) = 0;
+	
+	virtual void update_draw_batch(RID draw_batch) = 0;
+	virtual void draw_batch(RID command, RID draw_batch) = 0;
+	virtual void destroy_draw_batch(RID draw_batch_rid) = 0;
+	
 	[[nodiscard]] virtual RID create_surface(IWindow *window, const SurfaceDescriptor &desc) = 0;
 	[[nodiscard]] virtual Vector<gfx::Format> get_surface_formats(const RID surface_rid) = 0;
 	[[nodiscard]] virtual gfx::Format get_surface_color_format(const RID surface_rid) = 0;
@@ -1295,21 +1370,21 @@ public:
 	
 	[[nodiscard]] virtual RID create_shader(const SpirvDescriptor& spirv_descriptor) = 0;
 	virtual void destroy_shader(RID id) = 0;
+
+	/** \brief TO BE REMOVED */ virtual RID create_bind_group_layout(const BindGroupLayoutDescriptor &desc) = 0;
+	/** \brief TO BE REMOVED */ virtual void destroy_bind_group_layout(const RID bind_group_layout_rid) = 0;
 	
-	virtual RID create_bind_group_layout(const BindGroupLayoutDescriptor &desc) = 0;
-	virtual void destroy_bind_group_layout(const RID bind_group_layout_rid) = 0;
+	/** \brief TO BE REMOVED */ [[nodiscard]] virtual RID create_bind_group(const BindGroupDescriptor &desc) = 0;
+	/** \brief TO BE REMOVED */ virtual void destroy_bind_group(const RID bind_group_rid) = 0;
+	/** \brief TO BE REMOVED */ virtual void update_bind_group(const RID bind_group_rid, const Vector<BindGroupEntryDescriptor> &entries) = 0;
+	/** \brief TO BE REMOVED */ virtual void set_bind_group(const RID command_rid, const RID pipeline_layout_rid, u32 index, const RID bind_group_rid, gfx::ShaderStage stage) = 0;
+	/** \brief TO BE REMOVED */ virtual void set_bind_groups(const RID command_rid, const RID pipeline_layout_rid, u32 first_index, Vector<RID> bind_groups, gfx::ShaderStage stage) = 0;
 	
-	[[nodiscard]] virtual RID create_bind_group(const BindGroupDescriptor &desc) = 0;
-	virtual void destroy_bind_group(const RID bind_group_rid) = 0;
-	virtual void update_bind_group(const RID bind_group_rid, const Vector<BindGroupEntryDescriptor> &entries) = 0;
-	virtual void set_bind_group(const RID command_rid, const RID pipeline_layout_rid, u32 index, const RID bind_group_rid, gfx::ShaderStage stage) = 0;
-	virtual void set_bind_groups(const RID command_rid, const RID pipeline_layout_rid, u32 first_index, Vector<RID> bind_groups, gfx::ShaderStage stage) = 0;
+	/** \brief TO BE REMOVED */ [[nodiscard]] virtual RID create_pipeline_layout(const PipelineLayoutDescriptor &desc) = 0;
+	/** \brief TO BE REMOVED */ virtual void destroy_pipeline_layout(const RID pipeline_layout_rid) = 0;
 	
-	[[nodiscard]] virtual RID create_pipeline_layout(const PipelineLayoutDescriptor &desc) = 0;
-	virtual void destroy_pipeline_layout(const RID pipeline_layout_rid) = 0;
-	
-	[[nodiscard]] virtual RID create_pipeline(const GraphicsPipelineDescriptor &desc) = 0;
-	[[nodiscard]] virtual RID create_pipeline(const gfx::ComputePipelineDescriptor &desc) = 0;
+	/** \brief TO BE REWORKED */ [[nodiscard]] virtual RID create_pipeline(const GraphicsPipelineDescriptor &desc) = 0;
+	/** \brief TO BE REWORKED */ [[nodiscard]] virtual RID create_pipeline(const gfx::ComputePipelineDescriptor &desc) = 0;
 	
 	
 	// USE ME!!
@@ -1323,15 +1398,15 @@ public:
 
 	virtual void destroy_pipeline(const RID pipeline_rid) = 0;
 	
-	virtual void push_constants(const RID command_rid, const RID pipeline_layout_rid, const PushConstantRangeDescriptor& descriptor, const void *data) = 0;
-	virtual void push_data(const RID command_rid, const void *data, u32 data_size, u32 data_offset) = 0;
+	/** \brief TO BE REMOVED/REWORKED */ virtual void push_constants(const RID command_rid, const RID pipeline_layout_rid, const PushConstantRangeDescriptor& descriptor, const void *data) = 0;
+	/** \brief TO BE REMOVED/REWORKED */ virtual void push_data(const RID command_rid, const void *data, u32 data_size, u32 data_offset) = 0;
 	
-	virtual void bind_resource_heap(const RID command_rid, const RID buffer_rid);
+	/** \brief TO BE REMOVED/REWORKED */ virtual void bind_resource_heap(const RID command_rid, const RID buffer_rid) = 0;
 	
-	virtual void bind_index_buffer(const RID command_rid, const IndexBufferDescriptor &desc) = 0;
-	virtual void bind_vertex_buffer(const RID command_rid, const VertexBufferDescriptor &desc) = 0;
-	virtual void bind_vertex_buffers(const RID command_rid, const Vector<VertexBufferDescriptor> &desc) = 0;
-	virtual void bind_pipeline(const RID pipeline, const RID cmd_rid, gfx::PipelineBindPoint bind_point) = 0;
+	/** \brief TO BE REMOVED/REWORKED */ virtual void bind_index_buffer(const RID command_rid, const IndexBufferDescriptor &desc) = 0;
+	/** \brief TO BE REMOVED/REWORKED */ virtual void bind_vertex_buffer(const RID command_rid, const VertexBufferDescriptor &desc) = 0;
+	/** \brief TO BE REMOVED/REWORKED */ virtual void bind_vertex_buffers(const RID command_rid, const Vector<VertexBufferDescriptor> &desc) = 0;
+	/** \brief TO BE REMOVED/REWORKED */ virtual void bind_pipeline(const RID pipeline, const RID cmd_rid, gfx::PipelineBindPoint bind_point) = 0;
 	
 	[[nodiscard]] virtual RID begin(RID surface_rid) = 0;
 	[[nodiscard]] virtual RID begin(gfx::QueueFamilyType queue_family) = 0;
@@ -1376,7 +1451,6 @@ public:
 #endif
 	
 protected:
-	[[deprecated]]
 	enum class ResourceKind {
 		eNone = 0,
 		eBuffer,
@@ -1432,7 +1506,7 @@ namespace gfx {
 			.size = sizeof(T) * data.size(),
 			.usage = usage,
 			.memory_usage = MemoryUsage::eAuto,
-			.allocation_hints = Optional(AllocationHint::eHostSequentialWrite | AllocationHint::eAllowTransferInstead | AllocationHint::eMapped)
+			.allocation_hints = AllocationHint::eHostSequentialWrite | AllocationHint::eAllowTransferInstead | AllocationHint::eMapped
 		};
 	}
 	
@@ -1443,18 +1517,18 @@ namespace gfx {
 			.size = sizeof(T) * data.size(),
 			.usage = usage,
 			.memory_usage = MemoryUsage::eAuto,
-			.allocation_hints = Optional(AllocationHint::eHostSequentialWrite | AllocationHint::eAllowTransferInstead | AllocationHint::eMapped)
+			.allocation_hints = AllocationHint::eHostSequentialWrite | AllocationHint::eAllowTransferInstead | AllocationHint::eMapped
 		};
 	}
 	
 	template <typename T>
 	constexpr BufferDescriptor buffer(const String& label, const std::size_t elements, const BitFlag<BufferUsage> &usage) {
-		return {
+		return BufferDescriptor{
 			.label = label,
 			.size = sizeof(T) * elements,
 			.usage = usage,
 			.memory_usage = MemoryUsage::eAuto,
-			.allocation_hints = Optional(AllocationHint::eHostSequentialWrite | AllocationHint::eAllowTransferInstead | AllocationHint::eMapped)
+			.allocation_hints = AllocationHint::eHostSequentialWrite | AllocationHint::eAllowTransferInstead | AllocationHint::eMapped
 		};
 	}
 	

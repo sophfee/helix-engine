@@ -8,13 +8,18 @@
 #include "ecs/transform.h"
 #include "ecs/3d/editor/editor_camera.hpp"
 #include "ecs/core/scene_tree.hpp"
+#include "engine/thread_pool.hpp"
 #include "gpu/driver.hpp"
 #include "gpu/graphics.hpp"
 #include "gpu/lighting.hpp"
 #include "gpu/mesh.hpp"
+#include "gpu/shader_manager.hpp"
 #include "gpu/window.hpp"
 #include "gpu/backends/vulkan_backend.hpp"
-//#define FRAMETIME_DEBUGGING
+#include "imgui_ext/imgui_memory_editor.h"
+
+#define FRAMETIME_DEBUGGING
+
 ForwardRenderer::ForwardRenderer(SharedPtr<Window> const &window) : IRenderer(window), window_(window) {
 	IGpuDriver* driver = GraphicsSystem::get_driver();
 	
@@ -36,54 +41,12 @@ ForwardRenderer::ForwardRenderer(SharedPtr<Window> const &window) : IRenderer(wi
 		.memory_usage = gfx::MemoryUsage::ePreferHost,
 		.allocation_hints = gfx::AllocationHint::eHostAccessRandom | gfx::AllocationHint::eMapped
 	};
-	
-	culled_data_rid_ = driver->create_buffer(culled_data_desc);
-	culled_data_mapped_address_ = static_cast<CulledData*>(driver->get_mapped_data(culled_data_rid_));
-	
-	std::ifstream file("shaders/vulkan/standard.spv", std::ios::binary | std::ios::ate);
-	const uint32_t code_size = static_cast<u32>(file.tellg());
-	file.seekg(0, std::ios::beg);
-	std::vector<char> code(code_size);
-	file.read(code.data(), code_size);
 
-	const SpirvDescriptor spirv_desc{
-		.code_size = code_size,
-		.code = (const uint32_t*)code.data()
-	};
+	gfx::ShaderManager* sm = gfx::ShaderManager::get_singleton();
 	
-	shader = driver->create_shader(spirv_desc);
-
-	const BindGroupLayoutDescriptor bind_group_layout_desc{
-		.label = "ForwardRenderer Bind Group Layout",
-		.entries = {
-			BindGroupLayoutEntryDescriptor{
-				.binding = 0,
-				.visibility = gfx::ShaderStage::eFragment,
-				.type = gfx::BindingType::eSampledImage,
-				.count = 32
-			},
-			BindGroupLayoutEntryDescriptor{
-				.binding = 1,
-				.visibility = gfx::ShaderStage::eFragment,
-				.type = gfx::BindingType::eSampledImage,
-				.count = 32
-			},
-			BindGroupLayoutEntryDescriptor{
-				.binding = 2,
-				.visibility = gfx::ShaderStage::eFragment,
-				.type = gfx::BindingType::eSampledImage,
-				.count = 32
-			},
-			BindGroupLayoutEntryDescriptor{
-				.binding = 3,
-				.visibility = gfx::ShaderStage::eFragment,
-				.type = gfx::BindingType::eSampler,
-				.count = 1
-			}
-		}
-	};
+	material = std::make_unique<gfx::Material>("DrawBatchTest.slang","main");
 	
-	bind_group_layout = driver->create_bind_group_layout(bind_group_layout_desc);
+	batch_ = driver->create_draw_batch();
 	
 	constexpr size_t push_constant_size = sizeof(GpuDeviceAddress) * 2;
 
@@ -100,7 +63,7 @@ ForwardRenderer::ForwardRenderer(SharedPtr<Window> const &window) : IRenderer(wi
 		}
 	};
 	
-	pipeline_layout = driver->create_pipeline_layout(pipeline_layout_desc);
+	//pipeline_layout = driver->create_pipeline_layout(pipeline_layout_desc);
 	
 	const ViewportStateDescriptor viewport_state_descriptor{
 		.viewports = {
@@ -154,7 +117,7 @@ ForwardRenderer::ForwardRenderer(SharedPtr<Window> const &window) : IRenderer(wi
 		.input_assembly = InputAssemblyDescriptor::topology(gfx::PrimitiveTopology::eTriangleList),
 		.viewport = viewport_state_descriptor,
 		.rasterization = {
-			.cull_mode = gfx::CullMode::eFront,
+			.cull_mode = gfx::CullMode::eNone,
 			.front_face = gfx::FrontFace::eCounterClockwise
 		},
 		.multisample = {
@@ -170,7 +133,7 @@ ForwardRenderer::ForwardRenderer(SharedPtr<Window> const &window) : IRenderer(wi
 		}
 	};
 	
-	pipeline = driver->create_pipeline(pipeline_descriptor);
+	// pipeline = driver->create_pipeline(pipeline_descriptor);
 }
 
 Result<> ForwardRenderer::resize(ivec2) {
@@ -184,7 +147,7 @@ Result<> ForwardRenderer::render() {
 	
 	current_camera->set_field_of_vision(glm::radians(89.0f));
 	current_camera->set_aspect_ratio((f32)window_->get_size().x / (f32)window_->get_size().y);
-	current_camera->set_far_plane(8.0f);
+	current_camera->set_far_plane(64.0f);
 	current_camera->set_near_plane(0.05f);
 	current_camera->refresh_matrices();
 	
@@ -200,31 +163,25 @@ Result<> ForwardRenderer::render() {
 	const RID command_rid = driver->begin(surface);
 	const u32 frame_index = driver->get_frame_index(surface);
 	
-	driver->push_label(command_rid, "omni lights");
-	get_scene_tree()->visit_component([&](OmniLight* light) {
-		omni_light_shadow_pass.record(this, command_rid, surface, light);
-	}, 0);
-	driver->pop_label(command_rid);
+	//driver->push_label(command_rid, "omni lights");
+	//get_scene_tree()->visit_component([&](OmniLight* light) {
+	//	omni_light_shadow_pass.record(this, command_rid, surface, light);
+	//}, 0);
+	//driver->pop_label(command_rid);
 	
-	if (camera_transform.dirty_[frame_index]) {
-		scene_data_mapped_address_[frame_index].view = view;
-		scene_data_mapped_address_[frame_index].proj = proj;
-		scene_data_mapped_address_[frame_index].proj_view = proj_view;
-		scene_data_mapped_address_[frame_index].frozen_view = view;
-		scene_data_mapped_address_[frame_index].frozen_proj = proj;	
-		scene_data_mapped_address_[frame_index].frozen_proj_view = proj_view;
-		scene_data_mapped_address_[frame_index].frustum = Frustum(proj_view);
-		scene_data_mapped_address_[frame_index].frozen_frustum = Frustum(proj_view);
-		scene_data_mapped_address_[frame_index].camera_world_position = camera_position;
-		scene_data_mapped_address_[frame_index].frozen_camera_world_position = scene_data_mapped_address_[frame_index].camera_world_position;
-		camera_transform.dirty_[frame_index] = false;
-	}
+	//if (camera_transform.dirty_[frame_index]) {
+		scene_data_mapped_address_[frame_index].camera.view = view;
+		scene_data_mapped_address_[frame_index].camera.proj = proj;
+		scene_data_mapped_address_[frame_index].camera.proj_view = proj_view;
+		scene_data_mapped_address_[frame_index].camera.world_position = camera_position;
+	//	camera_transform.dirty_[frame_index] = false;
+	//}
 	
 	const LightingSystem* lighting_system = LightingSystem::singleton();
-	if (scene_data_mapped_address_[frame_index].point_lights != driver->get_buffer_virtual_address(lighting_system->point_light_buffer_))
-		scene_data_mapped_address_[frame_index].point_lights = driver->get_buffer_virtual_address(lighting_system->point_light_buffer_);
-	if (scene_data_mapped_address_[frame_index].spot_lights != driver->get_buffer_virtual_address(lighting_system->spot_light_buffer_))
-		scene_data_mapped_address_[frame_index].spot_lights = driver->get_buffer_virtual_address(lighting_system->spot_light_buffer_);
+	//if (scene_data_mapped_address_[frame_index].point_lights != driver->get_buffer_virtual_address(lighting_system->point_light_buffer_))
+	//	scene_data_mapped_address_[frame_index].point_lights = driver->get_buffer_virtual_address(lighting_system->point_light_buffer_);
+	//if (scene_data_mapped_address_[frame_index].spot_lights != driver->get_buffer_virtual_address(lighting_system->spot_light_buffer_))
+	//	scene_data_mapped_address_[frame_index].spot_lights = driver->get_buffer_virtual_address(lighting_system->spot_light_buffer_);
 	
 	scene_data_mapped_address_[frame_index].delta_time = static_cast<float>(window_->get_time()) - last_time_;
 	scene_data_mapped_address_[frame_index].time = (float)window_->get_time();
@@ -270,13 +227,6 @@ Result<> ForwardRenderer::render() {
 	
 	timer_ += scene_data_mapped_address_[frame_index].delta_time;
 	
-	if (timer_ > 0.5) {
-		timer_ = 0.0;
-		culled_data_ = *culled_data_mapped_address_;
-
-		const String titleDebug = std::to_string(culled_data_.totalCulled); //glm::to_string(proj_view);
-		window_->set_title(titleDebug);
-	}
 	
 	//std::memcpy(scene_data_mapped_address_, &scene_data_, sizeof(SceneData));
 	//std::memset(culled_data_mapped_address_, 0, sizeof(CulledData));
@@ -295,16 +245,16 @@ Result<> ForwardRenderer::render() {
 		.frame_index = frame_index
 	}); 
 
-	driver->begin_rendering(surface, command_rid, pipeline, window_->get_depth_image_view(frame_index));
+	driver->begin_rendering(surface, command_rid, material->get_subresource(0), window_->get_depth_image_view(frame_index));
 	const GpuDeviceAddress addresses[] = { driver->get_buffer_virtual_address(scene_data_rid_) + sizeof(SceneData) * frame_index };
 	
-	driver->push_constants(command_rid, pipeline_layout, PushConstantRangeDescriptor{
-		.visibility = gfx::ShaderStage::eVertex | gfx::ShaderStage::eFragment,
-		.offset = 0,
-		.size = sizeof(GpuDeviceAddress)
-	}, addresses);
-	driver->set_depth_test_enable(command_rid, true);
-	driver->set_depth_write_enable(command_rid, true);
+	driver->push_data(command_rid, addresses, sizeof(addresses), sizeof(GpuDeviceAddress));
+	//driver->set_depth_test_enable(command_rid, true);
+	//driver->set_depth_write_enable(command_rid, true);
+	
+	if (is_up_to_date_)
+		driver->draw_batch(command_rid, batch_);
+	
 	get_scene_tree()->init_draw({
 		.pass = RenderPassType::Normal,
 		.view = view,
@@ -314,12 +264,16 @@ Result<> ForwardRenderer::render() {
 		.pipeline_layout = pipeline_layout,
 		.pipeline = pipeline,
 		.cmd = command_rid,
+		.draw_batch = batch_,
 		.frame_index = frame_index
 	});
+	static MemoryEditor mem_edit;
+	
+	mem_edit.DrawContents(scene_data_mapped_address_, sizeof(SceneData));
 
 	const VkGraphicsDriverBackend* vk = dynamic_cast<VkGraphicsDriverBackend*>(driver);
-	driver->set_depth_test_enable(command_rid, false);
-	driver->set_depth_write_enable(command_rid, false);
+	//driver->set_depth_test_enable(command_rid, false);
+	//driver->set_depth_write_enable(command_rid, false);
 	
 	driver->push_label(command_rid, "ImGui Render");
 	ImGui::Render();
@@ -333,6 +287,7 @@ Result<> ForwardRenderer::render() {
 	driver->present(surface);
 	
 	render_semaphore.release();
+	
 	return OK;
 }
 SharedPtr<SceneTree> ForwardRenderer::get_scene_tree() const {
@@ -348,6 +303,15 @@ RID ForwardRenderer::get_primary_bind_group_layout() const {
 }
 
 void ForwardRenderer::request_new_frame() {
+	if (window_->just_pressed(KeyCode::eP)) {
+		//ThreadPool::singleton()->add_task_to_queue([&] -> void {
+			IGpuDriver* driver = GraphicsSystem::get_driver();
+			driver->update_draw_batch(batch_);
+		driver->wait_for_idle();
+		//});
+		is_up_to_date_ = true;
+	}
+	//std::this_thread::sleep_for(std::chrono::milliseconds(100)); //< Failsafe as crashing happens quite a bit
 	render();
 	//if (render_semaphore.try_acquire_for(std::chrono::milliseconds(0))) {
 	//	render_future = std::async([&] {
@@ -355,12 +319,18 @@ void ForwardRenderer::request_new_frame() {
 	//}
 }
 
-const SceneData & ForwardRenderer::get_scene_data() const {
-	return scene_data_;
+RID ForwardRenderer::get_primary_draw_batch() const {
+	return batch_;
 }
 
-SceneData & ForwardRenderer::get_scene_data() {
-	return scene_data_;
+const SceneDataDEPRECATED & ForwardRenderer::get_scene_data_DEPRECATED() const {
+	static SceneDataDEPRECATED null_object;
+	return null_object;
+}
+
+SceneDataDEPRECATED & ForwardRenderer::get_scene_data_DEPRECATED() {
+	static SceneDataDEPRECATED null_object;
+	return null_object;
 }
 
 RID ForwardRenderer::get_scene_data_rid() const {
@@ -373,11 +343,18 @@ void ForwardRenderer::dispose() {
 	IGpuDriver*driver=GraphicsSystem::get_driver();
 	driver->destroy_buffer(scene_data_rid_);
 	driver->destroy_buffer(culled_data_rid_);
-	driver->destroy_pipeline(pipeline);
-	driver->destroy_pipeline_layout(pipeline_layout);
-	driver->destroy_bind_group_layout(bind_group_layout);
+	driver->destroy_draw_batch(batch_);
+	material->free();
 }
 
 bool ForwardRenderer::disposed() const {
 	return is_disposed_;
+}
+
+const SceneData & ForwardRenderer::get_scene_data() const {
+	return scene_data_;
+}
+
+SceneData & ForwardRenderer::get_scene_data() {
+	return scene_data_;
 }

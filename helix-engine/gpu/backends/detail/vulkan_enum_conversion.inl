@@ -171,6 +171,9 @@ namespace vk::detail {
 		if (buffer_usage.has(eSamplerDescriptorBuffer)) flags |= VK_BUFFER_USAGE_2_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT;
 		if (buffer_usage.has(eResourceDescriptorBuffer)) flags |= VK_BUFFER_USAGE_2_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT;
 		if (buffer_usage.has(ePushDescriptorsDescriptorBuffer)) flags |= VK_BUFFER_USAGE_2_PUSH_DESCRIPTORS_DESCRIPTOR_BUFFER_BIT_EXT;
+		if (buffer_usage.has(eMicromapBuildInputReadOnly)) flags |= VK_BUFFER_USAGE_2_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT;
+		if (buffer_usage.has(eMicromapStorage)) flags |= VK_BUFFER_USAGE_2_MICROMAP_STORAGE_BIT_EXT;
+		if (buffer_usage.has(eDescriptorHeap)) {flags |= VK_BUFFER_USAGE_2_DESCRIPTOR_HEAP_BIT_EXT; flags |= VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT;}
 		
 		return flags;
 	}

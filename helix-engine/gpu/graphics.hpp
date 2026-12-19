@@ -114,9 +114,11 @@ struct RenderPassInfo {
 	float4x4 projection;
 	PerModelData* model_data;
 	SceneData* scene_data;
+
 	RID material_bind_group_layout;
 	RID pipeline_layout;
 	RID pipeline;
 	RID cmd;
+	RID draw_batch;
 	u32 frame_index;
 };

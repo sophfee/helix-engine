@@ -31,7 +31,7 @@ void Camera3D::set_field_of_vision(f32 const fov_radians) {
 }
 
 f32 Camera3D::get_field_of_vision() const {
-	HELIX_ASSUME(!is_orthographic_, "Can't request parameters of a perspective based camera as an orthographic.")
+	HELIX_ASSUME(!is_orthographic_, "Can't request parameters of a perspective based camera as an orthographic.");
 	return camera_attributes_.perspective_.fov_;
 }
 
@@ -42,7 +42,7 @@ void Camera3D::set_aspect_ratio(f32 const aspect_ratio) {
 }
 
 f32 Camera3D::get_aspect_ratio() const {
-	HELIX_ASSUME(!is_orthographic_, "Can't request parameters of a perspective based camera as an orthographic.")
+	HELIX_ASSUME(!is_orthographic_, "Can't request parameters of a perspective based camera as an orthographic.");
 	return camera_attributes_.perspective_.aspect_ratio_;
 }
 
@@ -151,6 +151,7 @@ void Camera3D::make_current() {
 
 void Camera3D::update_view_matrix() {
 	const Entity* owner = get_entity();
+	assert(owner != nullptr);
 	Transform const &transform = owner->get_component<Transform>();
 	this->view_ = transform.get_matrix();
 	this->inverse_view_ = glm::inverse(view_);

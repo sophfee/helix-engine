@@ -11,6 +11,20 @@ struct alignas(8) RID
 	constexpr RID() : upper(0), lower(0) {
 	}
 	
+	constexpr RID(const RID &rid) : upper(rid.upper), lower(rid.lower) {
+	}
+	
+	constexpr RID(const RID &&rid) noexcept : upper(rid.upper), lower(rid.lower) {
+	}
+	
+	RID operator=(const RID &rid) {
+		upper = rid.upper;
+		lower = rid.lower;
+		return *this;
+	}
+	
+	
+	
 	constexpr RID(const uint32_t up, const uint32_t lo) : upper(up), lower(lo) {}
 
 	constexpr RID(const uint64_t value) {
@@ -29,8 +43,15 @@ struct alignas(8) RID
 	{
 		return lower == rhs.lower && upper == rhs.upper;
 	}
-	
+
+	/**
+	 * \brief 
+	 * \return 
+	 */
 	constexpr bool valid() const {
 		return lower > 0;
 	}
+	
 };
+
+static constexpr RID InvalidRID {0, 0};
